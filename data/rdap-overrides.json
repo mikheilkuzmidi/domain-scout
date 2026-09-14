@@ -1,0 +1,30 @@
+{
+  "comment": "RDAP base URLs for TLDs that the IANA bootstrap registry at https://data.iana.org/rdap/dns.json does not list. Every entry here was probed by hand: a known registered name returned HTTP 200 with an RDAP domain object, and a known unregistered name returned HTTP 404. Only add a TLD after running both probes, otherwise the tool would have to report unknown, which is the correct answer when nobody publishes RDAP for a zone.",
+  "verifiedOn": "2026-09-14",
+  "services": {
+    "io": {
+      "base": "https://rdap.identitydigital.services/rdap/",
+      "registry": "Identity Digital",
+      "probeTaken": "google.io",
+      "probeFree": "zzqwkfree12345.io"
+    },
+    "me": {
+      "base": "https://rdap.identitydigital.services/rdap/",
+      "registry": "Identity Digital",
+      "probeTaken": "google.me",
+      "probeFree": "zzqwkfree12345.me"
+    },
+    "sh": {
+      "base": "https://rdap.identitydigital.services/rdap/",
+      "registry": "Identity Digital",
+      "probeTaken": "google.sh",
+      "probeFree": "zzqwkfree12345.sh"
+    },
+    "de": {
+      "base": "https://rdap.denic.de/",
+      "registry": "DENIC",
+      "probeTaken": "google.de",
+      "probeFree": "zzqwkfree12345.de"
+    }
+  }
+}

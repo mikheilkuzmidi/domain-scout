@@ -1,0 +1,23 @@
+{
+  "name": "domain-scout",
+  "version": "2.0.0",
+  "description": "RDAP backed domain availability, every TLD in one view, and .com alternatives built only from real English words",
+  "bin": {
+    "domain-scout": "bin/domain-scout.js"
+  },
+  "main": "src/rdap.js",
+  "scripts": {
+    "scout": "node bin/domain-scout.js",
+    "test": "node --test test/"
+  },
+  "keywords": ["rdap", "domain", "availability", "naming"],
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "optionalDependencies": {
+    "playwright": "^1.58.2"
+  }
+}
