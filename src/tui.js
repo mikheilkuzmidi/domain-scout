@@ -32,7 +32,10 @@ const keys = require("./keys.js");
 const rdap = require("./rdap.js");
 
 const MIN_WIDE = 60;
-const SPINNER = ["|", "/", "-", "\\"];
+// A growing ellipsis rather than a rotating slash. A slash or a pipe sitting in
+// the verdict column reads as a stray character in a still frame, where an
+// ellipsis reads as "not answered yet" even when nothing is moving.
+const SPINNER = [".", "..", "...", ".."];
 const FRAME_MS = 110;
 
 const DEFAULT_REGISTRAR =
@@ -259,7 +262,9 @@ class View {
     const name = selected ? theme.paint("selected", row.domain) : row.domain;
     let status;
     if (row.status === "pending") {
-      status = theme.paint("muted", this.spinner() + "    ");
+      // Padded to the width of the widest verdict word, so a growing ellipsis
+      // cannot shift the detail column left and right as it animates.
+      status = theme.paint("muted", theme.pad(this.spinner(), 5));
     } else {
       status = theme.verdict(row.status);
     }

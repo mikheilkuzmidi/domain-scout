@@ -218,3 +218,14 @@ test("one chunk carrying several arrow keys decodes to several keys", () => {
   assert.deepStrictEqual(keys.decode("Q"), ["q"], "capitals are folded");
   assert.deepStrictEqual(keys.decode("\u001bOB"), ["down"], "application cursor mode too");
 });
+
+test("a pending row does not shift the columns as the spinner animates", () => {
+  const v = view();
+  const columns = [];
+  for (let spin = 0; spin < 8; spin += 1) {
+    v.spin = spin;
+    const row = frame(v).find((line) => line.includes("earlyrest.com"));
+    columns.push(row.indexOf("early + rest"));
+  }
+  assert.strictEqual(new Set(columns).size, 1, "the detail column moved: " + columns.join(","));
+});
