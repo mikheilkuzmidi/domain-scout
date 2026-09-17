@@ -8,9 +8,25 @@
  * separate buckets and unknown is never folded into either of the other two.
  * A row the registry would not answer says so, with the reason, so a reader can
  * tell "nobody is holding this" apart from "nobody would tell us".
+ *
+ * The order of the sections is the order the questions are actually asked. Is
+ * the name I want free. If not, what should I call it instead. And only then,
+ * what does this term look like across every zone. The alternatives used to be
+ * third, behind a thirty row TLD table, which put the answer to the second
+ * question below the fold on any normal terminal.
+ *
+ * Colour comes from src/theme.js and turns itself off when this is not a
+ * terminal, so a piped or redirected run is unchanged.
  */
 
+const theme = require("./theme.js");
+
 const MARK = { available: "FREE ", taken: "TAKEN", unknown: "?    " };
+
+/** The status token, coloured on a terminal and plain everywhere else. */
+function mark(status) {
+  return theme.verdict(status);
+}
 
 function bucket(rows) {
   return {
@@ -40,15 +56,48 @@ function renderText(result) {
   out.push("=".repeat(60));
   out.push("");
 
-  out.push("1. THE DOMAIN YOU ASKED FOR");
+  out.push(theme.paint("heading", "1. THE DOMAIN YOU ASKED FOR"));
   const asked = result.asked;
-  out.push("   " + pad(asked.domain, w) + MARK[asked.status] + "  " + (asked.status === "taken" ? describeTaken(asked) : asked.reason || ""));
-  out.push("   answered by " + (asked.source || "nobody"));
+  out.push("   " + pad(asked.domain, w) + mark(asked.status) + "  " + (asked.status === "taken" ? describeTaken(asked) : asked.reason || ""));
+  out.push(theme.paint("muted", "   answered by " + (asked.source || "nobody")));
   out.push("");
 
-  const groups = bucket(result.tldRows);
-  out.push("2. EVERY TLD FOR \"" + result.term + "\"   " + result.tldRows.length + " checked, " +
-    groups.available.length + " free, " + groups.taken.length + " taken, " + groups.unknown.length + " unknown");
+  if (result.suggestionRows) {
+    const sg = bucket(result.suggestionRows);
+    out.push(theme.paint("heading", "2. REAL WORD .COM ALTERNATIVES") + "   " +
+      result.suggestionRows.length + " checked, " + sg.available.length + " free");
+    out.push(theme.paint("muted", "   Every part of every name is an everyday English word. The reading"));
+    out.push(theme.paint("muted", "   after each one shows which, so nothing here is invented."));
+    out.push("");
+    out.push("   AVAILABLE (" + sg.available.length + ")");
+    if (!sg.available.length) out.push("      none");
+    for (const row of sg.available) {
+      out.push("      " + mark(row.status) + " " + pad(row.domain, w) + theme.paint("muted", row.reads));
+    }
+    out.push("");
+    out.push("   TAKEN (" + sg.taken.length + ")");
+    if (!sg.taken.length) out.push("      none");
+    for (const row of sg.taken) {
+      out.push("      " + mark(row.status) + " " + pad(row.domain, w) + theme.paint("muted", row.reads));
+    }
+    if (sg.unknown.length) {
+      out.push("");
+      out.push("   UNKNOWN (" + sg.unknown.length + ")");
+      for (const row of sg.unknown) {
+        out.push("      " + mark(row.status) + " " + pad(row.domain, w) + theme.paint("muted", row.reason));
+      }
+    }
+    out.push("");
+  }
+
+  // The asked for domain already had its own section above, so showing it again
+  // inside the sweep made the one row that matters look like one row of thirty.
+  const sweep = result.tldRows.filter((row) => row.domain !== result.asked.domain);
+  const groups = bucket(sweep);
+  const heading = result.suggestionRows ? "3." : "2.";
+  out.push(theme.paint("heading", heading + " EVERY OTHER TLD FOR \"" + result.term + "\"") + "   " +
+    sweep.length + " checked, " + groups.available.length + " free, " +
+    groups.taken.length + " taken, " + groups.unknown.length + " unknown");
   out.push("");
   out.push("   AVAILABLE (" + groups.available.length + ")");
   if (!groups.available.length) out.push("      none");
@@ -62,27 +111,6 @@ function renderText(result) {
   if (!groups.unknown.length) out.push("      none");
   for (const row of groups.unknown) out.push("      " + pad(row.domain, w) + row.reason);
   out.push("");
-
-  if (result.suggestionRows) {
-    const sg = bucket(result.suggestionRows);
-    out.push("3. REAL WORD .COM ALTERNATIVES   " + result.suggestionRows.length + " checked, " +
-      sg.available.length + " free");
-    out.push("   Each one is the term plus an everyday English word. The breakdown");
-    out.push("   after each name is the reading, so nothing here is invented.");
-    out.push("");
-    out.push("   AVAILABLE (" + sg.available.length + ")");
-    if (!sg.available.length) out.push("      none");
-    for (const row of sg.available) out.push("      " + pad(row.domain, w) + row.reads);
-    out.push("");
-    out.push("   TAKEN (" + sg.taken.length + ")");
-    for (const row of sg.taken) out.push("      " + pad(row.domain, w) + row.reads);
-    if (sg.unknown.length) {
-      out.push("");
-      out.push("   UNKNOWN (" + sg.unknown.length + ")");
-      for (const row of sg.unknown) out.push("      " + pad(row.domain, w) + row.reason);
-    }
-    out.push("");
-  }
 
   out.push("-".repeat(60));
   out.push("Availability comes from RDAP only. HTTP 200 from the registry means");
@@ -107,6 +135,17 @@ function renderMarkdown(result) {
   out.push("| " + result.asked.domain + " | " + result.asked.status + " | " +
     (result.asked.status === "taken" ? describeTaken(result.asked) : result.asked.reason || "") + " |");
   out.push("");
+  if (result.suggestionRows) {
+    out.push("## Real word .com alternatives");
+    out.push("");
+    out.push("| Domain | Status | Reads as | Why |");
+    out.push("| --- | --- | --- | --- |");
+    for (const row of result.suggestionRows) {
+      out.push("| " + row.domain + " | " + row.status + " | " + row.reads + " | " +
+        (row.why || "") + " |");
+    }
+    out.push("");
+  }
   out.push("## Every TLD");
   out.push("");
   out.push("| Domain | Status | Detail |");
@@ -115,17 +154,7 @@ function renderMarkdown(result) {
     out.push("| " + row.domain + " | " + row.status + " | " +
       (row.status === "taken" ? describeTaken(row) : row.reason || "") + " |");
   }
-  if (result.suggestionRows) {
-    out.push("");
-    out.push("## Real word .com alternatives");
-    out.push("");
-    out.push("| Domain | Status | Reads as |");
-    out.push("| --- | --- | --- |");
-    for (const row of result.suggestionRows) {
-      out.push("| " + row.domain + " | " + row.status + " | " + row.reads + " |");
-    }
-  }
   return out.join("\n");
 }
 
-module.exports = { renderText, renderMarkdown, bucket, describeTaken };
+module.exports = { renderText, renderMarkdown, bucket, describeTaken, mark, MARK };

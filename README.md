@@ -2,40 +2,58 @@
 
 Answers one question properly: **"I want earlystay.com, now what?"**
 
-Three things, in one view:
+Three things, in the order you actually ask them:
 
-1. Is the exact domain free right now, checked live against the registry.
-2. The same term across a sensible list of TLDs, free, taken and unknown together.
-3. `.com` alternatives built only from real English words. No gibberish, no
-   dropped vowels, no letter swaps.
+1. Is the exact domain free right now, checked live against the registry, in
+   green or in yellow so the answer reads at a glance.
+2. Alternatives built only from real English words. No gibberish, no dropped
+   vowels, no letter swaps.
+3. The same term across a sensible list of TLDs, free, taken and unknown
+   together.
 
 ```
 node bin/domain-scout.js earlystay.com
 ```
 
+On a terminal that opens the interactive view. Answers stream in as the
+registries reply, arrow keys move, and enter takes you to a registrar.
+
 ## What it looks like
 
 ```
-1. THE DOMAIN YOU ASKED FOR
-   earlystay.com             TAKEN  registered 2018-07-07, via Infomaniak Network SA
-   answered by https://rdap.verisign.com/com/v1/domain/earlystay.com
+domain-scout / earlystay.com                         29/29 TLDs   24/24 names
 
-2. EVERY TLD FOR "earlystay"   30 checked, 25 free, 3 taken, 2 unknown
-   AVAILABLE (25)
-      earlystay.net
-      earlystay.hotels
-      ...
-   TAKEN (3)
-      earlystay.com, earlystay.xyz, earlystay.online
-   UNKNOWN (2)   RDAP would not answer, so no claim is made
-      earlystay.co              the RDAP router has no service for this zone
+  earlystay.com        TAKEN  registered 2018-07-07, via Infomaniak Network SA
+  answered by https://rdap.verisign.com/com/v1/domain/earlystay.com
 
-3. REAL WORD .COM ALTERNATIVES
-      getearlystay.com          get + early + stay
-      earlystayhotels.com       early + stay + hotels
-      earlystayhq.com           early + stay + hq
-      joinearlystay.com         join + early + stay
+  [ Alternatives 24 ]    All TLDs 29
+  ---------------------------------------------------------------------------
+> earlystop.com         TAKEN  registered 2006-12-26, via Porkbun LLC
+  earlystayhotels.com   FREE   early + stay + hotels
+  earlyrest.com         FREE   rest means much the same as stay (noun)
+  earlystayrooms.com    FREE   early + stay + rooms
+  getearlystay.com      FREE   the standard call to action prefix
+  ---------------------------------------------------------------------------
+  up/down move   left/right pane   enter register   c copy   s scout   q quit
 ```
+
+| Key | Does |
+| --- | --- |
+| up, down, page up, page down, home, end | move |
+| left, right, tab | switch between the alternatives and the TLD sweep |
+| enter | open a registrar search for the highlighted name |
+| `c` | copy it |
+| `s` | scout the highlighted name as a fresh term |
+| `a` | add the wide TLD sweep |
+| `q`, escape, ctrl-c | quit |
+
+Enter refuses to open anything for a name that is taken, and says so, rather
+than sending you to a registrar that will only tell you the same thing.
+
+The interactive view is skipped, and the printed report used instead, whenever
+stdout is not a terminal or any of `--json`, `--markdown`, `--audit` or
+`--no-tui` is given. Piping and redirecting are therefore unchanged, and
+`NO_COLOR` is honoured. Nothing outside ASCII is ever drawn.
 
 ## Options
 
@@ -88,50 +106,98 @@ Registries rate limit per host, and many unrelated TLDs share one host. The
 client therefore keeps at most one request in flight per RDAP host with a small
 gap between them, on top of the global concurrency cap.
 
-## How "real words" is enforced
+## Where the alternatives come from
 
-By data, not by taste. Two vendored lists back every decision:
+By data, not by taste. Three vendored files back every decision:
 
 | File | Size | Role |
 | --- | --- | --- |
 | `data/words-english.txt` | 208,072 words | the broad yes or no gate |
 | `data/words-common.txt` | 9,858 words, frequency ordered | generation and ranking |
+| `data/related.json` | 5,657 words, 53,109 relations | which words have anything to do with each other |
 
-* Every added token, prefix or suffix or theme word, must appear in the
-  **common** list. `assertVocabulary()` in `src/suggest.js` re-checks the whole
-  of `data/affixes.json` at load time and throws if anything drifted out of the
-  list, so the vocabulary cannot quietly grow invented syllables.
+The first two answer "is this a real word". Neither answers the question that
+"suggest me a better name" actually needs, which is whether one word has
+anything to do with another. That is what `related.json` is for: it is derived
+from Princeton WordNet by `scripts/build-related.js`, committed, and never
+fetched at install time or at runtime.
+
+Five sources, in the order they are preferred:
+
+1. The curated theme list for the head noun, in `data/affixes.json`. Twenty
+   four head nouns, hand written, and better than anything derived: it knows a
+   `stay` wants `hotels`, `rooms`, `suites`, `booking`.
+2. **Swap the head noun for a word that means the same thing.** `earlystay`
+   becomes `earlyrest`. This is the pattern that makes a suggestion read as a
+   choice rather than a bolted on suffix.
+3. Swap it for a narrower word, because a narrower word is more concrete and
+   concrete words make better names: `hotel` yields `inn`, `resort`, `spa`,
+   `lodge`, `hostel`.
+4. The curated prefixes and suffixes: `get`, `try`, `join`, `hq`, `hub`.
+5. A related word appended, the generalised form of a theme word.
+
+Sources 1 and 4 are the seventy curated tokens this tool has always used. They
+are kept because they are good; what they are not is sufficient, covering
+twenty four head nouns out of nearly ten thousand.
+
+Two rules keep the derived sources honest.
+
+* **Nouns and adjectives only.** A domain is a noun phrase, so a verb sense of
+  the head noun never becomes a name. That one rule is the difference between
+  `moneysafety` and `moneydefend`, and between `polyread` and `polyglass`.
+* **Instances are never followed.** WordNet links a proper noun to its class,
+  so following those offered `robertson` as a relative of `guard`.
+
+And the gates that predate all of it still apply to every candidate:
+
+* Every part of every name must appear in the **common** list.
+  `assertVocabulary()` re-checks `data/affixes.json` at load time and
+  `assertRelated()` does the same for `data/related.json`, so neither can
+  quietly grow an invented syllable.
 * Every finished name is read back with `segment()`, a dynamic program that
   splits letters into the reading a human would pick: few parts, long parts,
   familiar parts. A name that cannot be read as real words is dropped.
 * A pronounceability check rejects long consonant runs and triple letters.
-* Anything that is not the original term plus real words never gets generated,
-  so there is no vowel dropping and no letter substitution to filter out.
+* Nothing drops a vowel, swaps a letter or coins a word, so there is no
+  gibberish to filter out afterwards.
 
 Run `--audit` to see the proof for every suggestion, token by token, with the
-frequency rank of each word.
+frequency rank of each word and, for a swapped name, which relation it came
+from.
+
+`data/related.json` is regenerated with:
+
+```
+node scripts/build-related.js
+```
+
+It fetches WordNet 3.1 into a gitignored `.wordnet/` if it is not already
+there, and writes a sorted file, so running it twice produces a byte identical
+result and a re-run shows up as an empty diff. WordNet's licence travels with
+the data in `data/LICENSE-wordnet.txt`.
 
 ## Layout
 
 ```
-bin/domain-scout.js      the CLI
-src/rdap.js              bootstrap, endpoint resolution, verdicts
-src/words.js             the real word gate and the segmenter
-src/suggest.js           alternative generation and the anti gibberish gate
-src/tlds.js              which TLDs to sweep, including theme TLDs
-src/report.js            text, Markdown and JSON views
-data/words-english.txt   broad English dictionary
-data/words-common.txt    everyday English, frequency ordered
-data/affixes.json        curated prefixes, suffixes and theme words
-data/rdap-overrides.json hand verified RDAP endpoints IANA does not publish
-test/                    offline tests, no network needed
-legacy/                  the earlier bulk .xyz search, scripts and result sets
+bin/domain-scout.js       the CLI
+src/rdap.js               bootstrap, endpoint resolution, verdicts
+src/words.js              the real word gate, the segmenter, the relations
+src/suggest.js            alternative generation and the anti gibberish gate
+src/tlds.js               which TLDs to sweep, including theme TLDs
+src/report.js             text, Markdown and JSON views
+src/tui.js                the interactive view
+src/theme.js              the palette, and the only module that writes a style
+src/keys.js               terminal bytes to key names
+scripts/build-related.js  WordNet to data/related.json, run once
+data/words-english.txt    broad English dictionary
+data/words-common.txt     everyday English, frequency ordered
+data/related.json         which words relate to which, from WordNet
+data/affixes.json         curated prefixes, suffixes and theme words
+data/rdap-overrides.json  hand verified RDAP endpoints IANA does not publish
+test/                     offline tests, no network needed
 ```
 
-`legacy/` is the previous generation of this repo: a bulk `.xyz` candidate
-sweep, its scripts and its result sets. It is kept because the result sets are
-data worth having. Those scripts need `playwright`, which is why it is listed
-under `optionalDependencies`. The tool in `bin/` has no dependencies at all.
+The tool has no dependencies. Node 18 or newer, and nothing else.
 
 ## Tests
 
@@ -139,6 +205,9 @@ under `optionalDependencies`. The tool in `bin/` has no dependencies at all.
 npm test
 ```
 
-Fifteen tests, all offline. They cover the segmenter regression where `best`
+Forty nine tests, all offline. Alongside the segmenter regression where `best`
 used to read as `be` plus `st`, the router 404 trap, and the rule that a TLD
-with no RDAP service is unknown rather than available.
+with no RDAP service is unknown rather than available, they cover the layout:
+that no rendered line is wider than the terminal at 58, 72, 100 or 120 columns,
+that a name never collides with its status, that the hints line always names
+the key that quits, and that no module other than `theme.js` writes a style.
