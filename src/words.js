@@ -9,10 +9,19 @@
  *                           generation and for ranking, so suggestions are
  *                           built from words people actually recognise
  *
+ * A third file answers a different question. words-common.txt says whether a
+ * word is real; it says nothing about whether one word has anything to do with
+ * another, which is what "suggest me a better name" actually needs:
+ *   data/related.json       word to related words, derived from WordNet by
+ *                           scripts/build-related.js and committed, so nothing
+ *                           is fetched at install time or at runtime
+ *
  * Nothing in this tool invents letters. A token is usable only if it appears in
- * one of these two lists. There is no hand written allowlist of extra tokens,
+ * one of these lists. There is no hand written allowlist of extra tokens,
  * because every word the generator needs already lives in the common list, and
- * src/suggest.js asserts exactly that at load time.
+ * src/suggest.js asserts exactly that at load time. The relatedness map is held
+ * to the same rule: assertRelated() below rejects the whole file if any value
+ * in it is not an everyday English word.
  */
 
 const fs = require("fs");
@@ -21,8 +30,10 @@ const path = require("path");
 const DATA_DIR = path.join(__dirname, "..", "data");
 const ENGLISH_PATH = path.join(DATA_DIR, "words-english.txt");
 const COMMON_PATH = path.join(DATA_DIR, "words-common.txt");
+const RELATED_PATH = path.join(DATA_DIR, "related.json");
 
 let cache = null;
+let relatedCache = null;
 
 function load() {
   if (cache) return cache;
@@ -118,6 +129,79 @@ function readsAsEnglish(term) {
   return segment(term) !== null;
 }
 
+/**
+ * How a related word earned its place, in words a reader can check. The codes
+ * are the ones scripts/build-related.js writes.
+ */
+const PART_OF_SPEECH = { n: "noun", v: "verb", a: "adjective" };
+
+const RELATION_NAMES = {
+  s: "means much the same as",
+  n: "is a kind of",
+  t: "is related to",
+  b: "is broader than",
+};
+
+function loadRelated() {
+  if (relatedCache) return relatedCache;
+  const raw = JSON.parse(fs.readFileSync(RELATED_PATH, "utf8"));
+  const map = new Map();
+  for (const [word, entries] of Object.entries(raw)) {
+    const parsed = [];
+    for (const entry of entries) {
+      // relation:partOfSpeech:word, for example "n:n:inn": a narrower noun.
+      const [relation, pos, related] = entry.split(":");
+      parsed.push({ word: related, relation, pos, index: parsed.length });
+    }
+    map.set(word, parsed);
+  }
+  relatedCache = map;
+  assertRelated(map);
+  return map;
+}
+
+/**
+ * The same loud failure assertVocabulary() gives the curated affixes, applied
+ * to a file with fifty thousand entries in it. A generated data file is exactly
+ * the kind of thing that drifts quietly, and a suggestion built on a word that
+ * is not in the everyday list would break the one promise this tool makes.
+ */
+function assertRelated(map) {
+  const offenders = [];
+  for (const [word, entries] of map) {
+    if (!isCommonWord(word)) offenders.push("key " + word);
+    for (const entry of entries) {
+      if (!RELATION_NAMES[entry.relation]) {
+        offenders.push(word + " -> unknown relation " + entry.relation);
+      }
+      if (!PART_OF_SPEECH[entry.pos]) {
+        offenders.push(word + " -> unknown part of speech " + entry.pos);
+      }
+      if (!isCommonWord(entry.word)) offenders.push(word + " -> " + entry.word);
+      if (offenders.length > 8) break;
+    }
+    if (offenders.length > 8) break;
+  }
+  if (offenders.length) {
+    throw new Error(
+      "data/related.json disagrees with the everyday English word list: " +
+        offenders.join(", ") +
+        ". Rebuild it with: node scripts/build-related.js"
+    );
+  }
+}
+
+/**
+ * Words related to this one, best first. Empty for a word WordNet has never
+ * heard of, which is the normal case for a coined term, and the caller falls
+ * back to the curated affixes rather than inventing anything.
+ */
+function related(word) {
+  if (!word) return [];
+  const found = loadRelated().get(String(word).toLowerCase());
+  return found ? found.slice() : [];
+}
+
 module.exports = {
   isEnglishWord,
   isCommonWord,
@@ -126,6 +210,11 @@ module.exports = {
   segment,
   readsAsEnglish,
   wordScore,
+  related,
+  assertRelated,
+  RELATION_NAMES,
+  PART_OF_SPEECH,
   ENGLISH_PATH,
   COMMON_PATH,
+  RELATED_PATH,
 };
