@@ -11,12 +11,25 @@ Three things, in the order you actually ask them:
 3. The same term across a sensible list of TLDs, free, taken and unknown
    together.
 
+![The interactive view, answering live against the registries](docs/domain-scout.gif)
+
+## Run it
+
+No dependencies and no keys, so the clone is the whole install.
+
 ```
+git clone https://github.com/mikheilkuzmidi/domain-scout.git
+cd domain-scout
 node bin/domain-scout.js earlystay.com
 ```
 
-On a terminal that opens the interactive view. Answers stream in as the
-registries reply, arrow keys move, and enter takes you to a registrar.
+`npm link` puts it on PATH as `domain-scout`. Node 18 or newer is the only
+requirement, and nothing is fetched at install time: the word lists and the
+relatedness map are committed. The only network traffic is the RDAP queries
+themselves.
+
+On a terminal, that command opens the interactive view. Answers stream in as
+the registries reply, arrow keys move, and enter takes you to a registrar.
 
 ## What it looks like
 
@@ -49,6 +62,11 @@ domain-scout / earlystay.com                         29/29 TLDs   24/24 names
 
 Enter refuses to open anything for a name that is taken, and says so, rather
 than sending you to a registrar that will only tell you the same thing.
+
+The second pane is the same term everywhere else, which is the part the block
+above cannot show:
+
+![The TLD sweep, with free, taken and unknown side by side](docs/tld-sweep.png)
 
 The interactive view is skipped, and the printed report used instead, whenever
 stdout is not a terminal or any of `--json`, `--markdown`, `--audit` or
@@ -205,7 +223,7 @@ The tool has no dependencies. Node 18 or newer, and nothing else.
 npm test
 ```
 
-Forty nine tests, all offline. Alongside the segmenter regression where `best`
+Fifty tests, all offline. Alongside the segmenter regression where `best`
 used to read as `be` plus `st`, the router 404 trap, and the rule that a TLD
 with no RDAP service is unknown rather than available, they cover the layout:
 that no rendered line is wider than the terminal at 58, 72, 100 or 120 columns,
