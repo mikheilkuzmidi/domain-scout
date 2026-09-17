@@ -10,14 +10,16 @@
     "scout": "node bin/domain-scout.js",
     "test": "node --test test/"
   },
-  "keywords": ["rdap", "domain", "availability", "naming"],
+  "keywords": [
+    "rdap",
+    "domain",
+    "availability",
+    "naming"
+  ],
   "license": "ISC",
   "type": "commonjs",
   "engines": {
     "node": ">=18"
   },
-  "dependencies": {},
-  "optionalDependencies": {
-    "playwright": "^1.58.2"
-  }
+  "dependencies": {}
 }
