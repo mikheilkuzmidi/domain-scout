@@ -18,10 +18,14 @@ test("the owner's examples are produced", () => {
   }
 });
 
-test("every suggestion is the term plus real words", () => {
+test("every suggestion is made only of everyday English words", () => {
+  // This used to also assert that every label contained the original term.
+  // Head noun substitution deliberately breaks that: earlystay becomes
+  // earlyrest, which contains "early" and "rest" and not "earlystay". The
+  // invariant that actually matters is unchanged and is the one asserted here,
+  // that no part of any suggestion is a word outside the everyday list.
   for (const term of ["earlystay", "google", "bookroom", "greenpay"]) {
     for (const candidate of suggest.suggest(term, { limit: 40 })) {
-      assert.ok(candidate.label.includes(term), candidate.label + " lost the term");
       for (const part of candidate.parts) {
         if (part.kind === "term") continue;
         assert.ok(
@@ -31,6 +35,54 @@ test("every suggestion is the term plus real words", () => {
       }
     }
   }
+});
+
+test("a suggestion either keeps the term or swaps its head noun", () => {
+  for (const term of ["earlystay", "bookroom", "greenpay"]) {
+    const { modifiers } = suggest.readTerm(term);
+    const stem = modifiers.join("");
+    for (const candidate of suggest.suggest(term, { limit: 40 })) {
+      const kept = candidate.label.includes(term);
+      const swapped = Boolean(stem) && candidate.label.startsWith(stem);
+      assert.ok(
+        kept || swapped,
+        candidate.label + " is neither the term nor a swap of its head noun"
+      );
+    }
+  }
+});
+
+test("a swap keeps the modifiers and replaces the head noun", () => {
+  const swaps = suggest
+    .suggest("moneyguard", { limit: 40 })
+    .filter((c) => c.pattern === "synonym swap" || c.pattern === "narrower swap");
+  assert.ok(swaps.length, "moneyguard should produce at least one swap");
+  for (const candidate of swaps) {
+    assert.ok(candidate.label.startsWith("money"), candidate.label + " dropped the modifier");
+    assert.ok(!candidate.label.includes("guard"), candidate.label + " kept the head noun");
+    assert.strictEqual(candidate.relatedTo, "guard");
+  }
+});
+
+test("names are never built from verb senses of the head noun", () => {
+  // The verb senses of "guard" are hold, ward and defend, and moneydefend is
+  // not a name. Nouns and adjectives only.
+  for (const term of ["moneyguard", "polyscan", "cleanroom"]) {
+    for (const candidate of suggest.suggest(term, { limit: 40 })) {
+      if (!candidate.relation) continue;
+      assert.notStrictEqual(
+        candidate.pos,
+        "v",
+        candidate.label + " was built from a verb sense"
+      );
+    }
+  }
+});
+
+test("a term WordNet has never heard of still gets curated suggestions", () => {
+  const candidates = suggest.suggest("zephyrquill", { limit: 40 });
+  assert.ok(candidates.length >= 10, "expected the curated affixes to carry it");
+  assert.ok(candidates.every((c) => c.relation === null), "nothing should claim a relation");
 });
 
 test("gibberish is rejected by explain", () => {
