@@ -36,11 +36,13 @@ test("colour is off when stdout is not a terminal", () => {
   const saved = { ...process.env };
   delete process.env.FORCE_COLOR;
   delete process.env.NO_COLOR;
+  process.env.TERM = "xterm-256color";
   try {
     assert.strictEqual(theme.enabled({ isTTY: false }), false);
     assert.strictEqual(theme.enabled({ isTTY: true }), true);
   } finally {
     Object.assign(process.env, saved);
+    if (!("TERM" in saved)) delete process.env.TERM;
   }
 });
 
