@@ -66,11 +66,11 @@ test("paint returns the text untouched when colour is off", () => {
 
 test("a verdict has one style per status and one width", () => {
   const widths = new Set(
-    ["available", "taken", "unknown"].map((status) =>
+    ["likely_available", "taken", "restricted", "unknown"].map((status) =>
       theme.width(theme.verdict(status, { isTTY: false }))
     )
   );
-  assert.strictEqual(widths.size, 1, "the three verdicts must align in a column");
+  assert.strictEqual(widths.size, 1, "all verdicts must align in a column");
 });
 
 test("width and pad ignore escape sequences", () => {

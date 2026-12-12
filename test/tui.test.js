@@ -83,7 +83,7 @@ test("a row shows its verdict once the answer lands", () => {
 test("no rendered line is wider than the terminal", () => {
   for (const [columns, rows] of [[58, 20], [72, 24], [100, 30], [120, 40]]) {
     const v = view(columns, rows);
-    v.absorb({ domain: "earlystay.net", status: "available" });
+    v.absorb({ domain: "earlystay.net", status: "likely_available" });
     v.absorb({
       domain: "earlystay.io",
       status: "taken",
@@ -100,14 +100,14 @@ test("no rendered line is wider than the terminal", () => {
 });
 
 test("a name never collides with its status column", () => {
-  // At 58 columns a nineteen character name used to run straight into FREE,
+  // At 58 columns a nineteen character name used to run straight into LIKELY AVAILABLE,
   // because the column width was a fraction of the terminal rather than a
   // measurement of the names actually on screen.
   const v = view(58, 20);
-  v.absorb({ domain: "earlystayhotels.com", status: "available" });
+  v.absorb({ domain: "earlystayhotels.com", status: "likely_available" });
   const row = frame(v).find((line) => line.includes("earlystayhotels.com"));
   assert.ok(row, "the row should be on screen");
-  assert.ok(/earlystayhotels\.com\s+FREE/.test(row), "no gap before the verdict: " + row);
+  assert.ok(/earlystayhotels\.com\s+LIKELY AVAILABLE/.test(row), "no gap before the verdict: " + row);
 });
 
 test("the frame never exceeds the terminal height", () => {
@@ -121,7 +121,7 @@ test("the hints line always fits, and always mentions how to quit", () => {
     const v = view(columns, 24);
     const hints = frame(v).pop();
     assert.ok(hints.length <= columns, columns + ": " + hints);
-    assert.ok(/\bq\b/.test(hints), "no way out shown at " + columns + ": " + hints);
+    assert.ok(/\bq\b/i.test(hints), "no way out shown at " + columns + ": " + hints);
   }
 });
 
@@ -130,7 +130,7 @@ test("left and right move between the two panes", () => {
   assert.strictEqual(v.pane, 0);
   v.handle("right");
   assert.strictEqual(v.pane, 1);
-  assert.ok(frame(v)[5].includes("[ All TLDs"), "the tab should follow");
+  assert.ok(frame(v)[5].includes("[ Extensions"), "the tab should follow");
   v.handle("left");
   assert.strictEqual(v.pane, 0);
   v.handle("tab");
@@ -228,4 +228,118 @@ test("a pending row does not shift the columns as the spinner animates", () => {
     columns.push(row.indexOf("early + rest"));
   }
   assert.strictEqual(new Set(columns).size, 1, "the detail column moved: " + columns.join(","));
+});
+
+test("filter preserves focus when earlier answers arrive and excludes unknown and restricted", async () => {
+  const v = view();
+  await v.handle("f");
+  assert.strictEqual(v.selected(), null);
+  assert.ok(frame(v).some(s => s.includes("No likely results")));
+  await v.handle("space");
+  assert.strictEqual(v.favorites.size, 0);
+  v.absorb({ domain: "getearlystay.com", status: "likely_available" });
+  v.absorb({ domain: "earlyrest.com", status: "likely_available" });
+  assert.strictEqual(v.selected().domain, "getearlystay.com");
+  v.absorb({ domain: "earlystayhotels.com", status: "restricted" });
+  assert.strictEqual(v.rows().length, 2);
+  await v.handle("right");
+  v.absorb({ domain: "earlystay.net", status: "unknown" });
+  assert.strictEqual(v.rows().length, 0);
+  await v.handle("f");
+  assert.strictEqual(v.rows().length, 5);
+});
+
+test("Space and B keep favorites across searches and restore the previous pane", async () => {
+  const first = view();
+  await first.handle("space");
+  assert.strictEqual(first.favorites.size, 0);
+  first.absorb({ domain: "earlyrest.com", status: "likely_available" });
+  await first.handle("space");
+  const next = view(80, 24, { term: "another", candidates: [], favorites: first.favorites });
+  await next.handle("b");
+  assert.strictEqual(next.selected().domain, "earlyrest.com");
+  assert.ok(frame(next).some(s => s.includes("Favorites 1")));
+  await next.handle("space");
+  assert.strictEqual(next.selected(), null);
+  await next.handle("b");
+  assert.strictEqual(next.pane, 1);
+  assert.strictEqual(first.favorites.size, 0);
+});
+
+test("E writes completed results or favorites to distinct Markdown files", async t => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const directory = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "scout-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const v = view(80, 24, { directory });
+  await v.handle("e");
+  assert.match(v.message, /No completed/);
+  v.absorb({ domain: "earlyrest.com", status: "likely_available", source: "https://rdap.example/" });
+  v.absorb({ domain: "earlystay.net", status: "restricted", reason: "reserved" });
+  await v.handle("e");
+  const [first] = fs.readdirSync(directory);
+  const original = fs.readFileSync(path.join(directory, first), "utf8");
+  assert.match(original, /earlystay.net.*RESTRICTED.*reserved/);
+  assert.doesNotMatch(original, /pending/);
+  await v.handle("space");
+  await v.handle("b");
+  await v.handle("e");
+  const files = fs.readdirSync(directory);
+  assert.strictEqual(files.length, 2);
+  assert.strictEqual(fs.readFileSync(path.join(directory, first), "utf8"), original);
+  const saved = fs.readFileSync(path.join(directory, files.find(file => file !== first)), "utf8");
+  assert.match(saved, /earlyrest.com.*LIKELY AVAILABLE.*rdap.example/);
+  assert.doesNotMatch(saved, /earlystay.net/);
+});
+
+test("? help, prompt editing, invalid input and escape are separate modes", async () => {
+  const v = view();
+  await v.handle("?");
+  assert.ok(frame(v).join(" ").includes("Recheck") || frame(v).join(" ").includes("recheck"));
+  await v.handle("escape");
+  assert.strictEqual(v.finished, false);
+  for (const key of keys.decode("/a..com\r")) await v.handle(key);
+  assert.match(v.message, /Invalid/);
+  await v.handle("escape");
+  for (const key of keys.decode("/quickstay.nex\x7ft\r")) await v.handle(key);
+  assert.deepStrictEqual(v.outcome, { action: "scout", term: "quickstay", wantedTld: "net" });
+});
+
+test("Enter only opens for likely results, C copies without opening anything", async () => {
+  const v = view();
+  v.opener = { command: process.execPath, args: ["-e", "process.exit(0)"] };
+  for (const status of ["taken", "restricted", "unknown"]) {
+    v.absorb({ domain: "earlyrest.com", status });
+    await v.handle("enter");
+    assert.match(v.message, new RegExp(status));
+  }
+  v.absorb({ domain: "earlyrest.com", status: "likely_available" });
+  await v.handle("enter");
+  assert.match(v.message, /search requested/);
+  v.clipboard = { command: process.execPath, args: ["-e",
+    "if(require('fs').readFileSync(0,'utf8')!=='earlyrest.com') process.exit(1)"] };
+  await v.handle("c");
+  assert.match(v.message, /Copied earlyrest.com/);
+});
+
+test("the requested name is reachable from the list and with no other results", async () => {
+  const v = view();
+  await v.handle("up");
+  assert.strictEqual(v.selected(), v.asked);
+  await v.handle("down");
+  assert.strictEqual(v.selected(), v.alternatives[0]);
+  const single = view(80, 24, { tldList: ["com"], candidates: [] });
+  assert.strictEqual(single.selected(), single.asked);
+});
+
+test("narrow view, resize and long names fit without losing the verdict", async () => {
+  const v = view(110, 30, { term: "t".repeat(63) });
+  v.absorb({ domain: v.asked.domain, status: "likely_available" });
+  for (const [columns, rows] of [[37, 11], [70, 14], [18, 5], [40, 20], [100, 36]]) {
+    Object.assign(v.out, { columns, rows });
+    const lines = frame(v);
+    assert.ok(lines.length <= rows && lines.every(line => line.length <= columns));
+    if (columns >= 30) assert.ok(lines.some(line => line.includes("LIKELY AVAILABLE")));
+    assert.match(lines.join(" "), /Q quit/);
+  }
 });

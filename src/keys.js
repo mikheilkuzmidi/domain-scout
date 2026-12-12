@@ -34,6 +34,7 @@ const SEQUENCES = new Map([
   ["\t", "tab"],
   ["\u007f", "backspace"],
   [" ", "space"],
+  ["\b", "backspace"],
 ]);
 
 /**
@@ -66,7 +67,7 @@ function decode(chunk) {
     const character = text[index];
     // A printable character is reported as itself, lowercased, so a caller can
     // bind "c" without caring about caps lock.
-    if (character >= " " && character <= "~") {
+    if (character >= " " && character !== "\u007f") {
       keys.push(character.toLowerCase());
     } else {
       keys.push(null);

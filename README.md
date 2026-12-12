@@ -1,231 +1,167 @@
 # domain-scout
 
-Answers one question properly: **"I want earlystay.com, now what?"**
+You want `earlystay.com`, but someone already owns it. Explore related .com
+names, compare extensions and keep a shortlist in your terminal.
 
-Three things, in the order you actually ask them:
+```sh
+npx --yes --allow-git=root github:mikheilkuzmidi/domain-scout#main earlystay.com
+```
 
-1. Is the exact domain free right now, checked live against the registry, in
-   green or in yellow so the answer reads at a glance.
-2. Alternatives built only from real English words. No gibberish, no dropped
-   vowels, no letter swaps.
-3. The same term across a sensible list of TLDs, free, taken and unknown
-   together.
+![Checking earlystay.com, comparing extensions and copying a favorite](docs/domain-scout.gif)
 
-![The interactive view, answering live against the registries](docs/domain-scout.gif)
+This is a screen recording of the CLI in Alacritty. For a repeatable take,
+the HTTP client received saved public registry responses from December 12,
+2026. The recording used a temporary clipboard helper. Check names again
+before making a decision.
 
 ## Run it
 
-No dependencies and no keys, so the clone is the whole install.
+Use Node.js 18 or newer, npm and Git. The command above runs the public GitHub
+branch. The [Git option](https://docs.npmjs.com/cli/v12/using-npm/config/#allow-git)
+opts into this install for npm 12. On older npm versions, omit `--allow-git=root`.
+There is no npm package to install globally. You can also run from a checkout.
 
-```
+```sh
 git clone https://github.com/mikheilkuzmidi/domain-scout.git
 cd domain-scout
 node bin/domain-scout.js earlystay.com
 ```
 
-`npm link` puts it on PATH as `domain-scout`. Node 18 or newer is the only
-requirement, and nothing is fetched at install time: the word lists and the
-relatedness map are committed. The only network traffic is the RDAP queries
-themselves.
+No API keys or runtime npm dependencies are required. Suggestions are generated
+locally. Checking them sends the names to the relevant RDAP services. To check
+only one domain, use `--tlds com --no-suggest` with a .com name.
 
-On a terminal, that command opens the interactive view. Answers stream in as
-the registries reply, arrow keys move, and enter takes you to a registrar.
+## Keyboard controls
 
-## What it looks like
+Results fill in as registries reply. The first block is the exact name.
+The two lists show related .com names and the same term under other extensions.
 
-```
-domain-scout / earlystay.com                         29/29 TLDs   24/24 names
-
-  earlystay.com        TAKEN  registered 2018-07-07, via Infomaniak Network SA
-  answered by https://rdap.verisign.com/com/v1/domain/earlystay.com
-
-  [ Alternatives 24 ]    All TLDs 29
-  ---------------------------------------------------------------------------
-> earlystop.com         TAKEN  registered 2006-12-26, via Porkbun LLC
-  earlystayhotels.com   FREE   early + stay + hotels
-  earlyrest.com         FREE   rest means much the same as stay (noun)
-  earlystayrooms.com    FREE   early + stay + rooms
-  getearlystay.com      FREE   the standard call to action prefix
-  ---------------------------------------------------------------------------
-  up/down move   left/right pane   enter register   c copy   s scout   q quit
-```
-
-| Key | Does |
+| Key | Action |
 | --- | --- |
-| up, down, page up, page down, home, end | move |
-| left, right, tab | switch between the alternatives and the TLD sweep |
-| enter | open a registrar search for the highlighted name |
-| `c` | copy it |
-| `s` | scout the highlighted name as a fresh term |
-| `a` | add the wide TLD sweep |
-| `q`, escape, ctrl-c | quit |
+| Up, Down | Move through results. Up from the first row selects the exact name. |
+| Home, End, Page Up, Page Down | Navigate a longer list. |
+| Left, Right, Tab | Switch between alternatives and extensions. |
+| F | Toggle likely available names only. Counts below the list still cover the full search. |
+| Space | Add or remove a completed result from favorites. |
+| B | View favorites or return to the previous pane. Favorites last across searches in this session. |
+| R | Stop the sweep and recheck only the highlighted name. |
+| E | Save completed results, or the favorites list when viewing it, to a new Markdown file in the current directory. |
+| Enter | Open a registrar search for a likely available name. |
+| C | Copy the highlighted name with the platform clipboard helper. |
+| S | Scout the highlighted name as a fresh search. |
+| A | Run the wider curated list, replacing any custom extension list. |
+| / | Stop the current checks and type a new term, domain or URL. Enter submits it. |
+| ? | Show or hide help. Up and Down scroll it in shorter terminals. |
+| Q, Ctrl+C, Ctrl+D | Quit the results view. Ctrl+C and Ctrl+D also work during input. |
+| Escape | Dismiss help or input, or quit from the results view. |
 
-Enter refuses to open anything for a name that is taken, and says so, rather
-than sending you to a registrar that will only tell you the same thing.
+![The same term under six other extensions](docs/tld-sweep.png)
 
-The second pane is the same term everywhere else, which is the part the block
-above cannot show:
+Changing searches cancels outstanding requests, waits and retries. Interrupted
+rows left on screen say `UNKNOWN`. Exports use `domain-scout-YYYY-MM-DD.md`
+with a numeric suffix when needed. An existing file is never overwritten.
+The default registrar search uses Namecheap. Enter cannot buy a domain.
+On Linux, copy uses `wl-copy` on Wayland or `xclip` on X11.
 
-![The TLD sweep, with free, taken and unknown side by side](docs/tld-sweep.png)
+## Inputs and reports
 
-The interactive view is skipped, and the printed report used instead, whenever
-stdout is not a terminal or any of `--json`, `--markdown`, `--audit` or
-`--no-tui` is given. Piping and redirecting are therefore unchanged, and
-`NO_COLOR` is honoured. Nothing outside ASCII is ever drawn.
-
-## Options
-
-```
---tlds a,b,c     check exactly these TLDs instead of the default list
---all            add the wide TLD sweep on top of the default list
---suggest N      how many .com alternatives to check, default 24
---no-suggest     skip the alternatives
---audit          print the word by word proof behind every alternative
---json           machine readable output
---markdown       Markdown tables
---concurrency N  parallel RDAP requests, default 6
---timeout MS     per request timeout, default 12000
---refresh        refetch the IANA RDAP bootstrap registry
---quiet          no progress output
+```sh
+node bin/domain-scout.js https://www.example.co.uk/path --tlds co.uk,com,net --suggest 3
+node bin/domain-scout.js riverstone --tlds com --suggest 4 --json --audit
+node bin/domain-scout.js greenhotel --tlds com,dev --no-suggest --markdown
 ```
 
-## How availability is decided
+A bare term defaults to .com. A URL such as `https://www.example.co.uk/path`
+checks `example.co.uk` and uses `example` for suggestions. The parser uses
+the ICANN section of the [Public Suffix List](https://publicsuffix.org/list/),
+including wildcards and exceptions. Private hosting boundaries are excluded,
+so `blog.github.io` resolves to `github.io`. Internationalized names use
+Node's IDNA conversion and appear as ASCII on screen. Suggestions require
+an input label made of English letters. Invalid labels, IP addresses, unknown
+suffixes and URLs containing credentials are rejected.
 
-RDAP only. It is the registry protocol that replaced WHOIS: free, keyless, and
-authoritative because the answer comes from the registry that holds the zone.
+| Option | Effect |
+| --- | --- |
+| `--tlds com,net,co.uk` | Replace the extension list. The requested domain is always included. Limit 100 suffixes. |
+| `--all` | Expand the default and themed extensions with a wider curated set. Coverage is not exhaustive. |
+| `--suggest N` | Check up to N alternatives, from 0 to 50. Default 24. |
+| `--no-suggest` | Skip alternatives. |
+| `--json` | Write one JSON document to stdout. |
+| `--markdown`, `--md` | Write Markdown tables. |
+| `--audit` | Include the word breakdown, vocabulary ranks and reasons in the chosen format. |
+| `--no-tui`, `--plain` | Print a text report. Redirection and noninteractive input also select a report. |
+| `--quiet`, `-q` | Suppress progress messages. JSON and Markdown are already quiet. |
+| `--timeout MS` | Per-request timeout from 1 to 60000 ms. Default 12000. |
+| `--concurrency N` | Use 1 to 8 workers. Default 6. Each RDAP host gets one request at a time. |
+| `--refresh` | Request a fresh IANA bootstrap. |
+| `--registrar URL` | Set an HTTPS search template with one `{domain}` in its path or query. |
+| `--help`, `-h` | Print usage. |
 
-1. The TLD is resolved to an RDAP base URL through the IANA bootstrap registry
-   at `https://data.iana.org/rdap/dns.json`, cached for a day under `.cache/`.
-   `data/rdap-overrides.json` fills in four zones IANA does not publish, and
-   each override was probed by hand with a known registered name and a known
-   free name before it was added.
-2. `GET <base>domain/<name>`.
-   * HTTP 200 with an RDAP domain object means **registered**.
-   * HTTP 404 from the registry itself means **available**. This is the
-     "404 means available" convention in RFC 7480 section 5.3.
-3. Everything else is **unknown**: timeouts, HTTP 429 rate limits that survive
-   the retries, 5xx, refusals, and zones with no reachable RDAP service.
+## Reading a result
 
-### Unknown is a real answer
-
-The public router at `https://rdap.org` returns its own HTTP 404 titled
-"No RDAP service is available for this resource" when it cannot route a TLD.
-That 404 is a routing failure, not an availability answer, and reading it as
-"free" is exactly how a tool ends up inventing domains that are not for sale.
-`isRouterMiss()` in `src/rdap.js` catches that case and downgrades it to
-unknown.
-
-Two popular zones have no reachable free RDAP service today and are always
-reported as unknown: **`.co`** and **`.us`**. They stay on the TLD list on
-purpose, because "nobody will tell us" is useful information and dropping the
-row would quietly pretend the TLD does not exist.
-
-Registries rate limit per host, and many unrelated TLDs share one host. The
-client therefore keeps at most one request in flight per RDAP host with a small
-gap between them, on top of the global concurrency cap.
-
-## Where the alternatives come from
-
-By data, not by taste. Three vendored files back every decision:
-
-| File | Size | Role |
+| Screen | JSON status | Evidence |
 | --- | --- | --- |
-| `data/words-english.txt` | 208,072 words | the broad yes or no gate |
-| `data/words-common.txt` | 9,858 words, frequency ordered | generation and ranking |
-| `data/related.json` | 5,657 words, 53,109 relations | which words have anything to do with each other |
+| LIKELY AVAILABLE | `likely_available` | The registry returned a credible negative domain lookup. Confirm price, eligibility and availability with a registrar. |
+| TAKEN | `taken` | A successful RDAP domain object matches the requested name. Transfer locks do not make it unregistered. |
+| RESTRICTED | `restricted` | The registry explicitly identifies a reservation or registration restriction on this name. |
+| UNKNOWN | `unknown` | No reliable verdict. Examples include generic pages, wrong names, an access refusal, rate limits, timeouts and missing services. |
 
-The first two answer "is this a real word". Neither answers the question that
-"suggest me a better name" actually needs, which is whether one word has
-anything to do with another. That is what `related.json` is for: it is derived
-from Princeton WordNet by `scripts/build-related.js`, committed, and never
-fetched at install time or at runtime.
+**Migrating from 2.x.** Replace checks for `status === "available"` with
+`status === "likely_available"` and handle `restricted` separately. The
+library keeps `STATUS.AVAILABLE` as an alias. `wantedTld` holds the public
+suffix, such as `co.uk`, while each row's `tld` is the final label, such as `uk`.
+`asked` also appears once in `tldRows`. `summary` counts each result once.
+`--json --audit` adds an `audit` array to the same document.
 
-Five sources, in the order they are preferred:
+The client uses the [IANA bootstrap](https://data.iana.org/rdap/dns.json)
+and the [longest matching service](https://www.rfc-editor.org/rfc/rfc9224.html#section-4).
+A local cache under `.cache/` lasts 24 hours. Four bundled endpoints can
+fill gaps in the index. The client tries at most two equivalent HTTPS endpoints,
+spaces requests to a host by at least 250 ms and retries a transient failure
+once. Long rate-limit waits return unknown. Redirects are not followed.
 
-1. The curated theme list for the head noun, in `data/affixes.json`. Twenty
-   four head nouns, hand written, and better than anything derived: it knows a
-   `stay` wants `hotels`, `rooms`, `suites`, `booking`.
-2. **Swap the head noun for a word that means the same thing.** `earlystay`
-   becomes `earlyrest`. This is the pattern that makes a suggestion read as a
-   choice rather than a bolted on suffix.
-3. Swap it for a narrower word, because a narrower word is more concrete and
-   concrete words make better names: `hotel` yields `inn`, `resort`, `spa`,
-   `lodge`, `hostel`.
-4. The curated prefixes and suffixes: `get`, `try`, `join`, `hq`, `hub`.
-5. A related word appended, the generalised form of a theme word.
+[RDAP negative answers](https://www.rfc-editor.org/rfc/rfc7480.html#section-5.3)
+describe a missing record. They cannot establish that a name can be purchased.
+The client checks [RDAP error details](https://www.rfc-editor.org/rfc/rfc9083.html#section-6).
+Verisign also returns a zero-byte 404 with the RDAP media type. That exception
+is limited to its exact .com and .net domain lookup routes. An empty 404
+elsewhere remains unknown.
 
-Sources 1 and 4 are the seventy curated tokens this tool has always used. They
-are kept because they are good; what they are not is sufficient, covering
-twenty four head nouns out of nearly ten thousand.
+## How names are ranked
 
-Two rules keep the derived sources honest.
+A local word splitter looks for a head word and its modifiers. The generator
+uses primary WordNet senses, reciprocal relations and curated contexts. For
+example, `earlystay` suggests `earlyrest` and `earlyinn` from the lodging
+vocabulary. `fastpay` favors payment terms while `staffpay` favors payroll.
+The audit identifies curated choices separately from WordNet relations.
 
-* **Nouns and adjectives only.** A domain is a noun phrase, so a verb sense of
-  the head noun never becomes a name. That one rule is the difference between
-  `moneysafety` and `moneydefend`, and between `polyread` and `polyglass`.
-* **Instances are never followed.** WordNet links a proper noun to its class,
-  so following those offered `robertson` as a relative of `guard`.
+Shorter names and easier letter combinations score better. A diversity pass
+mixes substitutions, prefixes, suffixes and theme words. A coined input may
+remain intact. Only added words have to belong to the naming vocabulary.
+The heuristics cannot guarantee a suitable meaning or trademark clearance.
 
-And the gates that predate all of it still apply to every candidate:
+## Development
 
-* Every part of every name must appear in the **common** list.
-  `assertVocabulary()` re-checks `data/affixes.json` at load time and
-  `assertRelated()` does the same for `data/related.json`, so neither can
-  quietly grow an invented syllable.
-* Every finished name is read back with `segment()`, a dynamic program that
-  splits letters into the reading a human would pick: few parts, long parts,
-  familiar parts. A name that cannot be read as real words is dropped.
-* A pronounceability check rejects long consonant runs and triple letters.
-* Nothing drops a vowel, swaps a letter or coins a word, so there is no
-  gibberish to filter out afterwards.
-
-Run `--audit` to see the proof for every suggestion, token by token, with the
-frequency rank of each word and, for a swapped name, which relation it came
-from.
-
-`data/related.json` is regenerated with:
-
-```
-node scripts/build-related.js
-```
-
-It fetches WordNet 3.1 into a gitignored `.wordnet/` if it is not already
-there, and writes a sorted file, so running it twice produces a byte identical
-result and a re-run shows up as an empty diff. WordNet's licence travels with
-the data in `data/LICENSE-wordnet.txt`.
-
-## Layout
-
-```
-bin/domain-scout.js       the CLI
-src/rdap.js               bootstrap, endpoint resolution, verdicts
-src/words.js              the real word gate, the segmenter, the relations
-src/suggest.js            alternative generation and the anti gibberish gate
-src/tlds.js               which TLDs to sweep, including theme TLDs
-src/report.js             text, Markdown and JSON views
-src/tui.js                the interactive view
-src/theme.js              the palette, and the only module that writes a style
-src/keys.js               terminal bytes to key names
-scripts/build-related.js  WordNet to data/related.json, run once
-data/words-english.txt    broad English dictionary
-data/words-common.txt     everyday English, frequency ordered
-data/related.json         which words relate to which, from WordNet
-data/affixes.json         curated prefixes, suffixes and theme words
-data/rdap-overrides.json  hand verified RDAP endpoints IANA does not publish
-test/                     offline tests, no network needed
-```
-
-The tool has no dependencies. Node 18 or newer, and nothing else.
-
-## Tests
-
-```
+```sh
 npm test
+npm run check:package
 ```
 
-Fifty tests, all offline. Alongside the segmenter regression where `best`
-used to read as `be` plus `st`, the router 404 trap, and the rule that a TLD
-with no RDAP service is unknown rather than available, they cover the layout:
-that no rendered line is wider than the terminal at 58, 72, 100 or 120 columns,
-that a name never collides with its status, that the hints line always names
-the key that quits, and that no module other than `theme.js` writes a style.
+The 100 offline tests cover RDAP evidence, cancellation, ranking, terminal
+controls, input parsing, reports and version gates. The package check builds
+a tarball and runs its CLI with an isolated offline npm cache. CI runs both
+checks on Linux, macOS and Windows with Node 18, 20, 22, 24 and 26.
+Only a newly pushed stable tag matching `v` plus the package version can
+create a GitHub Release after the matrix passes. The release attaches the
+tested tarball. No workflow publishes to npm.
+
+The committed data includes 12,020 vocabulary entries, 82,055 broad
+dictionary entries and 89,467 relations for 9,224 headwords. Maintainers
+can regenerate the lists and relations with
+`node scripts/build-related.js --rebuild-words`. This downloads checksum-pinned
+WordNet and OANC inputs into `.wordnet/` using `curl` and extracts WordNet
+with `tar`. Use `node scripts/update-suffixes.js` to refresh the ICANN rules.
+Neither step runs at install time.
+
+The code is [ISC licensed](LICENSE). See [data sources and terms](data/NOTICE.md)
+for the separate WordNet, Lingevo, OANC and Public Suffix List notices.
