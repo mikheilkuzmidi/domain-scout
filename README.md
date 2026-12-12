@@ -40,7 +40,8 @@ The two lists show related .com names and the same term under other extensions.
 | --- | --- |
 | Up, Down | Move through results. Up from the first row selects the exact name. |
 | Home, End, Page Up, Page Down | Navigate a longer list. |
-| Left, Right, Tab | Switch between alternatives and extensions. |
+| Left, Right | Move to the previous or next pane. |
+| Tab, Shift+Tab | Cycle alternatives, extensions and favorites. |
 | F | Toggle likely available names only. Counts below the list still cover the full search. |
 | Space | Add or remove a completed result from favorites. |
 | B | View favorites or return to the previous pane. Favorites last across searches in this session. |
@@ -53,7 +54,7 @@ The two lists show related .com names and the same term under other extensions.
 | / | Stop the current checks and type a new term, domain or URL. Enter submits it. |
 | ? | Show or hide help. Up and Down scroll it in shorter terminals. |
 | Q, Ctrl+C, Ctrl+D | Quit the results view. Ctrl+C and Ctrl+D also work during input. |
-| Escape | Dismiss help or input, or quit from the results view. |
+| Escape | Dismiss help or input, clear the filter, leave favorites, or quit from the results view. |
 
 ![The same term under six other extensions](docs/tld-sweep.png)
 

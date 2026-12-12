@@ -11,6 +11,7 @@ const CODES = {
   heading: "1",
   selected: "1;36",
   rule: "2",
+  tab: "36",
 };
 
 /**
@@ -50,8 +51,21 @@ function verdict(status, stream) {
  * through this, because padding a coloured string by its length pushes the
  * column right by the invisible bytes.
  */
+function cell(code) {
+  // Combining marks take no column, wide East Asian characters take two.
+  if ((code >= 0x300 && code <= 0x36f) || (code >= 0x200b && code <= 0x200f) || code === 0xfe0f) return 0;
+  if ((code >= 0x1100 && code <= 0x115f) || (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe30 && code <= 0xfe4f) || (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x1f300 && code <= 0x1faff) ||
+      (code >= 0x20000 && code <= 0x3fffd)) return 2;
+  return 1;
+}
+
 function width(text) {
-  return String(text).replace(/\u001b\[[0-9;]*m/g, "").length;
+  let total = 0;
+  for (const char of String(text).replace(/\u001b\[[0-9;]*m/g, "")) total += cell(char.codePointAt(0));
+  return total;
 }
 
 /** Pad to a visible width, ignoring escape sequences. */
@@ -67,7 +81,7 @@ function truncate(text, to) {
   let out = "";
   let seen = 0;
   let index = 0;
-  while (index < body.length && seen < to) {
+  while (index < body.length) {
     if (body[index] === "\u001b") {
       const end = body.indexOf("m", index);
       if (end === -1) break;
@@ -75,9 +89,12 @@ function truncate(text, to) {
       index = end + 1;
       continue;
     }
-    out += body[index];
-    index += 1;
-    seen += 1;
+    const char = String.fromCodePoint(body.codePointAt(index));
+    const size = cell(char.codePointAt(0));
+    if (seen + size > to) break;
+    out += char;
+    index += char.length;
+    seen += size;
   }
   return out + (enabled() ? "\u001b[0m" : "");
 }
