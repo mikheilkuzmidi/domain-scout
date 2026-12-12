@@ -1,160 +1,130 @@
 "use strict";
 
-/**
- * Rendering. Three shapes of the same result object: a terminal view, a
- * Markdown view for pasting into notes, and raw JSON.
- *
- * One rule runs through all of them: available, taken and unknown are three
- * separate buckets and unknown is never folded into either of the other two.
- * A row the registry would not answer says so, with the reason, so a reader can
- * tell "nobody is holding this" apart from "nobody would tell us".
- *
- * The order of the sections is the order the questions are actually asked. Is
- * the name I want free. If not, what should I call it instead. And only then,
- * what does this term look like across every zone. The alternatives used to be
- * third, behind a thirty row TLD table, which put the answer to the second
- * question below the fold on any normal terminal.
- *
- * Colour comes from src/theme.js and turns itself off when this is not a
- * terminal, so a piped or redirected run is unchanged.
- */
-
+const fs = require("node:fs");
+const path = require("node:path");
 const theme = require("./theme.js");
+const words = require("./words.js");
 
-const MARK = { available: "FREE ", taken: "TAKEN", unknown: "?    " };
-
-/** The status token, coloured on a terminal and plain everywhere else. */
-function mark(status) {
-  return theme.verdict(status);
-}
+const MARK = theme.VERDICT_WORD;
+const statuses = Object.keys(MARK);
+const disclaimer = "A missing registry record does not guarantee purchase. Confirm with a registrar.";
 
 function bucket(rows) {
-  return {
-    available: rows.filter((r) => r.status === "available"),
-    taken: rows.filter((r) => r.status === "taken"),
-    unknown: rows.filter((r) => r.status === "unknown"),
-  };
+  return Object.fromEntries(statuses.map(s => [s, rows.filter(row => row.status === s)]));
 }
 
-function pad(text, width) {
-  const s = String(text);
-  return s.length >= width ? s : s + " ".repeat(width - s.length);
+function summary(rows) {
+  const groups = bucket(rows);
+  return Object.fromEntries(statuses.map(s => [s, groups[s].length]));
 }
 
 function describeTaken(row) {
   const bits = [];
-  if (row.registered) bits.push("registered " + String(row.registered).slice(0, 10));
+  if (row.registered) bits.push("registered " + row.registered.slice(0, 10));
   if (row.registrar) bits.push("via " + row.registrar);
-  if (row.expires) bits.push("expires " + String(row.expires).slice(0, 10));
+  if (row.expires) bits.push("expires " + row.expires.slice(0, 10));
   return bits.join(", ");
 }
 
+function detail(row) {
+  const info = row.status === "taken" && describeTaken(row);
+  return info || row.reason || "";
+}
+
+function evidence(row) {
+  const label = { iana: "IANA", cache: "IANA cache", override: "Local override" }[row.authority];
+  return [label || row.authority, row.httpStatus && "HTTP " + row.httpStatus, row.source].filter(Boolean).join(" ");
+}
+
+function audit(candidates) {
+  return candidates.map(({ label, parts, why, pattern, relation, relatedTo, topic, score }) => ({
+    domain: label + ".com", pattern, why, relation, relatedTo, topic, score,
+    parts: parts.map(part => part.kind === "term" ? part : { ...part, rank: words.commonRank(part.text) }),
+  }));
+}
+
+function sections(result) {
+  const sections = [["The domain you asked for", [result.asked]]];
+  if (result.suggestionRows?.length) sections.push([".com alternatives", result.suggestionRows]);
+  const others = result.tldRows.filter(row => row.domain !== result.asked.domain);
+  if (others.length) sections.push(["Other extensions", others]);
+  return sections;
+}
+
+function totals(rows) {
+  return Object.entries(summary(rows)).map(([key, count]) => count + " " + MARK[key].toLowerCase()).join("   ");
+}
+
+function proof(item) {
+  return item.parts.map(part => part.kind === "term" ? part.text + " (input)" :
+    part.text + " (rank " + part.rank + ")").join(" + ") + " / " + item.pattern + " / " + item.why;
+}
+
 function renderText(result) {
-  const out = [];
-  const w = result.width || 26;
-  out.push("domain-scout  " + result.term);
-  out.push("=".repeat(60));
-  out.push("");
-
-  out.push(theme.paint("heading", "1. THE DOMAIN YOU ASKED FOR"));
-  const asked = result.asked;
-  out.push("   " + pad(asked.domain, w) + mark(asked.status) + "  " + (asked.status === "taken" ? describeTaken(asked) : asked.reason || ""));
-  out.push(theme.paint("muted", "   answered by " + (asked.source || "nobody")));
-  out.push("");
-
-  if (result.suggestionRows) {
-    const sg = bucket(result.suggestionRows);
-    out.push(theme.paint("heading", "2. REAL WORD .COM ALTERNATIVES") + "   " +
-      result.suggestionRows.length + " checked, " + sg.available.length + " free");
-    out.push(theme.paint("muted", "   Every part of every name is an everyday English word. The reading"));
-    out.push(theme.paint("muted", "   after each one shows which, so nothing here is invented."));
-    out.push("");
-    out.push("   AVAILABLE (" + sg.available.length + ")");
-    if (!sg.available.length) out.push("      none");
-    for (const row of sg.available) {
-      out.push("      " + mark(row.status) + " " + pad(row.domain, w) + theme.paint("muted", row.reads));
-    }
-    out.push("");
-    out.push("   TAKEN (" + sg.taken.length + ")");
-    if (!sg.taken.length) out.push("      none");
-    for (const row of sg.taken) {
-      out.push("      " + mark(row.status) + " " + pad(row.domain, w) + theme.paint("muted", row.reads));
-    }
-    if (sg.unknown.length) {
-      out.push("");
-      out.push("   UNKNOWN (" + sg.unknown.length + ")");
-      for (const row of sg.unknown) {
-        out.push("      " + mark(row.status) + " " + pad(row.domain, w) + theme.paint("muted", row.reason));
-      }
+  const out = ["domain-scout / " + result.asked.domain, ""];
+  for (const [title, rows] of sections(result)) {
+    out.push(theme.paint("heading", title.toUpperCase()));
+    const width = Math.max(...rows.map(row => row.domain.length)) + 2;
+    for (const row of rows) {
+      out.push("  " + row.domain.padEnd(width) + theme.verdict(row.status) + "  " + detail(row));
+      if (row.reads) out.push("    " + row.reads + " / " + row.why);
+      if (row.source) out.push(theme.paint("muted", "    " + evidence(row)));
     }
     out.push("");
   }
-
-  // The asked for domain already had its own section above, so showing it again
-  // inside the sweep made the one row that matters look like one row of thirty.
-  const sweep = result.tldRows.filter((row) => row.domain !== result.asked.domain);
-  const groups = bucket(sweep);
-  const heading = result.suggestionRows ? "3." : "2.";
-  out.push(theme.paint("heading", heading + " EVERY OTHER TLD FOR \"" + result.term + "\"") + "   " +
-    sweep.length + " checked, " + groups.available.length + " free, " +
-    groups.taken.length + " taken, " + groups.unknown.length + " unknown");
-  out.push("");
-  out.push("   AVAILABLE (" + groups.available.length + ")");
-  if (!groups.available.length) out.push("      none");
-  for (const row of groups.available) out.push("      " + row.domain);
-  out.push("");
-  out.push("   TAKEN (" + groups.taken.length + ")");
-  if (!groups.taken.length) out.push("      none");
-  for (const row of groups.taken) out.push("      " + pad(row.domain, w) + describeTaken(row));
-  out.push("");
-  out.push("   UNKNOWN (" + groups.unknown.length + ")   RDAP would not answer, so no claim is made");
-  if (!groups.unknown.length) out.push("      none");
-  for (const row of groups.unknown) out.push("      " + pad(row.domain, w) + row.reason);
-  out.push("");
-
-  out.push("-".repeat(60));
-  out.push("Availability comes from RDAP only. HTTP 200 from the registry means");
-  out.push("registered, HTTP 404 from the registry means free, anything else is");
-  out.push("reported as unknown and never guessed.");
-  out.push("Endpoints: IANA bootstrap (" + result.registry.source + ", " +
-    result.registry.tldCount + " TLDs) plus verified overrides.");
-  out.push("Checked at " + result.checkedAt);
+  out.push(totals([...result.tldRows, ...(result.suggestionRows || [])]), disclaimer, "Checked at " + result.checkedAt);
+  if (result.audit) {
+    out.push("", "WORD AUDIT");
+    for (const item of result.audit) out.push(item.domain + "  " + proof(item));
+  }
   return out.join("\n");
+}
+
+function cell(text) {
+  return String(text ?? "").replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\\|\x60*_[(]/g, "\\$&");
+}
+
+function table(rows) {
+  const lines = ["| Domain | Status | Detail | Reading | Why | Source |", "| --- | --- | --- | --- | --- | --- |"];
+  for (const row of rows) {
+    const cells = [row.domain, MARK[row.status], detail(row), row.reads, row.why, evidence(row)];
+    lines.push("| " + cells.map(cell).join(" | ") + " |");
+  }
+  return lines.join("\n");
 }
 
 function renderMarkdown(result) {
-  const out = [];
-  out.push("# " + result.term);
-  out.push("");
-  out.push("Checked at " + result.checkedAt + " using RDAP.");
-  out.push("");
-  out.push("## The domain you asked for");
-  out.push("");
-  out.push("| Domain | Status | Detail |");
-  out.push("| --- | --- | --- |");
-  out.push("| " + result.asked.domain + " | " + result.asked.status + " | " +
-    (result.asked.status === "taken" ? describeTaken(result.asked) : result.asked.reason || "") + " |");
-  out.push("");
-  if (result.suggestionRows) {
-    out.push("## Real word .com alternatives");
-    out.push("");
-    out.push("| Domain | Status | Reads as | Why |");
-    out.push("| --- | --- | --- | --- |");
-    for (const row of result.suggestionRows) {
-      out.push("| " + row.domain + " | " + row.status + " | " + row.reads + " | " +
-        (row.why || "") + " |");
-    }
-    out.push("");
+  const out = ["# " + result.asked.domain, "Checked at " + result.checkedAt, disclaimer];
+  for (const [title, rows] of sections(result)) out.push("## " + title, table(rows));
+  out.push(totals([...result.tldRows, ...(result.suggestionRows || [])]));
+  if (result.audit) {
+    out.push("## Word audit");
+    for (const item of result.audit) out.push("- " + item.domain + " " + cell(proof(item)));
   }
-  out.push("## Every TLD");
-  out.push("");
-  out.push("| Domain | Status | Detail |");
-  out.push("| --- | --- | --- |");
-  for (const row of result.tldRows) {
-    out.push("| " + row.domain + " | " + row.status + " | " +
-      (row.status === "taken" ? describeTaken(row) : row.reason || "") + " |");
-  }
-  return out.join("\n");
+  return out.join("\n\n");
 }
 
-module.exports = { renderText, renderMarkdown, bucket, describeTaken, mark, MARK };
+function exportRows(rows, favorites, directory = process.cwd()) {
+  const completed = rows.filter(row => MARK[row.status]);
+  if (!completed.length) throw new Error("No completed results to export");
+  const stamp = new Date().toISOString();
+  const stem = "domain-scout-" + stamp.slice(0, 10);
+  const content = ["# " + (favorites ? "Favorites" : "Domain results"), "Exported at " + stamp,
+    disclaimer, totals(completed), table(completed)].join("\n\n") + "\n";
+  for (let i = 0; i < 1000; i++) {
+    const file = stem + (i ? "-" + i : "") + ".md";
+    try {
+      fs.writeFileSync(path.join(directory, file), content, { flag: "wx", mode: 0o600 });
+      return file;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error("No unused export filename");
+}
+
+module.exports = {
+  renderText, renderMarkdown, exportRows, audit, bucket, summary, describeTaken,
+  mark: theme.verdict, MARK, disclaimer, detail, evidence,
+};

@@ -108,3 +108,48 @@ test("themes come from the head noun, not from every part", () => {
   assert.ok(labels.includes("earlystayhotels"), "stay should pull hospitality words");
   assert.ok(!labels.includes("earlystaybird"), "early should not pull its own theme here");
 });
+
+test("lodging replaces unrelated senses across modifiers", () => {
+  for (const modifier of ["early", "quiet", "easy"]) {
+    const labels = suggest.suggest(modifier + "stay");
+    assert.strictEqual(labels[0].label, modifier + "rest");
+    assert.strictEqual(labels[0].relation, null);
+    assert.match(labels[0].why, /lodging/);
+    assert.ok(labels.every(row => !/arrest|stop|check/.test(row.label)));
+  }
+});
+
+test("the modifier selects a sense and unrelated topics retain useful swaps", () => {
+  for (const [term, expected, excluded] of [
+    ["greenhotel", "greeninn", "greencourt"], ["fastpay", "fastcash", "fastwage"],
+    ["staffpay", "staffwage", "staffcash"], ["riverstone", "riverrock", "riverpit"],
+    ["freshmint", "freshleaf", "freshlot"], ["goldmint", "goldcoin", "goldleaf"],
+    ["travel", "trip", "travelling"], ["sunrise", "dawn", "new"], ["oceanview", "oceanvista", "oceanpolitics"],
+  ]) {
+    const labels = suggest.suggest(term).map(c => c.label);
+    assert.ok(labels.slice(0, 4).includes(expected), labels.slice(0, 5).join(" "));
+    assert.ok(!labels.includes(excluded));
+  }
+});
+
+test("the local primary sense index contains only known noun and adjective relations", () => {
+  const primary = require("../data/primary.json");
+  const related = require("../data/related.json");
+  for (const [head, entries] of Object.entries(primary)) {
+    assert.ok(entries.every(entry => /^[sn]:[na]:/.test(entry) && related[head].includes(entry)));
+  }
+  assert.ok(!primary.stay.includes("s:n:arrest"));
+  assert.ok(suggest.suggest("brightidea").some(c => c.relation && c.why.startsWith("WordNet")));
+});
+
+test("alternatives mix patterns, retain coined roots, and have stable ordering", () => {
+  for (const term of ["earlystay", "sunrise", "fastpay", "zunivo"]) {
+    const list = suggest.suggest(term, { limit: 10 });
+    assert.strictEqual(new Set(list.map(c => c.label)).size, list.length);
+    assert.ok(new Set(list.slice(0, 6).map(c => c.pattern)).size >= 2);
+    assert.deepStrictEqual(list.slice(0, 3), suggest.suggest(term, { limit: 3 }));
+    if (term === "zunivo") assert.ok(list.every(c => c.label.includes(term)));
+  }
+  assert.deepStrictEqual(suggest.suggest("xn--bcher-kva"), []);
+  assert.deepStrictEqual(suggest.suggest("travel", { limit: 0 }), []);
+});

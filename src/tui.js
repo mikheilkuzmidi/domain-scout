@@ -1,37 +1,14 @@
 "use strict";
 
-/**
- * The interactive view.
- *
- * Three things it does that the printed report cannot.
- *
- * It answers the first question first and loudly. The domain you typed, free or
- * taken, in green or yellow, before anything else is on screen. That reading is
- * the reason anyone runs this tool, and in the printed report it was one line of
- * grey text above a thirty row table.
- *
- * It streams. rdap.lookupMany has always accepted an onResult callback and
- * nothing ever passed one, so a sweep of thirty TLDs and twenty four
- * alternatives showed a blank screen for its whole duration and then printed
- * everything at once. Here every row is on screen from the start, marked as
- * being checked, and each one resolves in place.
- *
- * And it lets you act on an answer. A free domain is only useful if you can go
- * and register it, which is what enter does.
- *
- * Deliberately no dependencies, like the rest of the tool. Raw mode, a handful
- * of escape sequences from src/theme.js, and a redraw. Also deliberately no
- * characters outside ASCII: rules are dashes and the spinner is a rotating
- * slash, because box drawing and block elements are exactly the glyphs a
- * subsetted monospace font tends not to carry.
- */
-
 const { spawn } = require("child_process");
 const theme = require("./theme.js");
 const keys = require("./keys.js");
 const rdap = require("./rdap.js");
 
-const MIN_WIDE = 60;
+const report = require("./report.js");
+const { parseTerm } = require("./domain.js");
+const { describeTaken } = report;
+
 // A growing ellipsis rather than a rotating slash. A slash or a pipe sitting in
 // the verdict column reads as a stray character in a still frame, where an
 // ellipsis reads as "not answered yet" even when nothing is moving.
@@ -41,31 +18,35 @@ const FRAME_MS = 110;
 const DEFAULT_REGISTRAR =
   "https://www.namecheap.com/domains/registration/results/?domain={domain}";
 
-const PANES = [
-  { id: "alternatives", title: "Alternatives" },
-  { id: "tlds", title: "All TLDs" },
+const PANES = ["Alternatives", "Extensions", "Favorites"];
+const HELP = [
+  "Up / Down      Move, or up to the exact name",
+  "Left / Right   Alternatives or extensions",
+  "Tab            Switch panes",
+  "Home / End     First or last result",
+  "PgUp / PgDn    Move one page",
+  "F              Likely available only",
+  "Space          Add or remove a favorite",
+  "B              Favorites / back",
+  "R              Stop sweep and recheck one",
+  "Enter          Registrar search (likely only)",
+  "C              Copy the highlighted name",
+  "E              Export results or favorites",
+  "S              Scout this name",
+  "A              Wider extension list",
+  "/              New search",
+  "? / Esc        Close help",
+  "Q / Ctrl+C     Quit",
 ];
 
-/**
- * One row on screen. Starts as pending and is filled in by onResult, which is
- * why the whole list can be drawn before a single answer has come back.
- */
 function pendingRow(domain, extra = {}) {
   return { domain, status: "pending", ...extra };
-}
-
-function describeTaken(row) {
-  const bits = [];
-  if (row.registered) bits.push("registered " + String(row.registered).slice(0, 10));
-  if (row.registrar) bits.push("via " + row.registrar);
-  if (row.expires) bits.push("expires " + String(row.expires).slice(0, 10));
-  return bits.join(", ");
 }
 
 /** The opener for this platform, or null when there is nothing to open with. */
 function opener() {
   if (process.platform === "darwin") return { command: "open", args: [] };
-  if (process.platform === "win32") return { command: "cmd", args: ["/c", "start", ""] };
+  if (process.platform === "win32") return { command: "rundll32.exe", args: ["url.dll,FileProtocolHandler"] };
   return { command: "xdg-open", args: [] };
 }
 
@@ -101,24 +82,20 @@ function openUrl(url, tool = opener()) {
       resolve({ ok: false, reason: missing(tool, error) });
       return;
     }
-    let settled = false;
-    child.on("error", (error) => {
-      settled = true;
-      resolve({ ok: false, reason: missing(tool, error) });
+    child.once("error", error => resolve({ ok: false, reason: missing(tool, error) }));
+    child.once("spawn", () => {
+      child.unref();
+      resolve({ ok: true });
     });
-    child.unref();
-    setTimeout(() => {
-      if (!settled) resolve({ ok: true });
-    }, 80);
   });
 }
 
 /** Put text on the clipboard, waiting for the helper so failure is reportable. */
-function copyText(text, tool = clipboard()) {
+function copyText(text, tool = clipboard(), signal) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(tool.command, tool.args, { stdio: ["pipe", "ignore", "ignore"] });
+      child = spawn(tool.command, tool.args, { stdio: ["pipe", "ignore", "ignore"], timeout: 4000, signal });
     } catch (error) {
       resolve({ ok: false, reason: missing(tool, error) });
       return;
@@ -132,6 +109,13 @@ function copyText(text, tool = clipboard()) {
   });
 }
 
+function shorten(name, width) {
+  if (name.length <= width) return name;
+  if (width < 9) return name.slice(0, width);
+  const tail = Math.min(8, Math.floor(width / 3));
+  return name.slice(0, width - tail - 3) + "..." + name.slice(-tail);
+}
+
 class View {
   constructor(options) {
     this.term = options.term;
@@ -139,288 +123,297 @@ class View {
     this.registrarTemplate = options.registrar || DEFAULT_REGISTRAR;
     this.out = options.stdout || process.stdout;
     this.input = options.stdin || process.stdin;
-
-    this.asked = pendingRow(options.term + "." + options.wantedTld);
-    this.alternatives = options.candidates.map((candidate) =>
-      pendingRow(candidate.label + ".com", {
-        reads: candidate.reads,
-        why: candidate.why,
-        pattern: candidate.pattern,
-      })
-    );
-    // The asked for domain has its own block at the top of the screen, so it is
-    // kept out of the sweep. Left in, the one row that matters looked like one
-    // row of thirty, which is the problem this whole view exists to fix.
-    this.tlds = options.tldList
-      .filter((tld) => tld !== options.wantedTld)
-      .map((tld) => pendingRow(options.term + "." + tld));
-
-    // Measured once: every row is known before a single answer comes back, so
-    // the columns never shift as the list fills in.
-    this.nameWidth = [this.asked, ...this.alternatives, ...this.tlds].reduce(
-      (widest, row) => Math.max(widest, row.domain.length),
-      0
-    );
-
-    this.pane = 0;
-    this.cursor = [0, 0];
-    this.scroll = [0, 0];
+    this.favorites = options.favorites || new Map();
+    this.directory = options.directory;
+    this.lookupOptions = options.lookupOptions || {};
+    this.asked = pendingRow(this.term + "." + this.wantedTld);
+    this.alternatives = options.candidates.map(({ label, reads, why, pattern }) =>
+      pendingRow(label + ".com", { reads, why, pattern }));
+    this.tlds = options.tldList.filter(tld => tld !== this.wantedTld)
+      .map(tld => pendingRow(this.term + "." + tld));
+    this.results = [this.asked, ...this.alternatives, ...this.tlds];
+    this.pane = this.alternatives.length ? 0 : 1;
+    this.previousPane = this.pane;
+    this.cursor = [0, 0, 0];
+    this.scroll = [0, 0, 0];
+    this.filter = false;
+    this.exact = !this.alternatives.length && !this.tlds.length;
     this.message = "";
     this.spin = 0;
     this.dirty = true;
-    this.outcome = { action: "quit" };
     this.finished = false;
-    this.done = { alternatives: false, tlds: false };
+    this.session = new AbortController();
+    this.pending = new Set();
+    this.exit = new Promise(resolve => { this.resolve = resolve; });
   }
 
-  rows(paneIndex) {
-    return paneIndex === 0 ? this.alternatives : this.tlds;
+  rows(index = this.pane) {
+    const list = [this.alternatives, this.tlds, Array.from(this.favorites.values())][index];
+    return this.filter ? list.filter(row => row.status === "likely_available") : list;
   }
 
-  /** Counts for the pane titles: answered so far out of how many. */
-  progress(paneIndex) {
-    const rows = this.rows(paneIndex);
-    const answered = rows.filter((r) => r.status !== "pending").length;
-    const free = rows.filter((r) => r.status === "available").length;
-    return { answered, total: rows.length, free };
+  selected() {
+    if (this.exact) return this.asked;
+    return this.rows()[this.cursor[this.pane]] || null;
   }
 
   size() {
-    const columns = this.out.columns || 100;
-    const rows = this.out.rows || 30;
-    return { columns: Math.max(30, columns), rows: Math.max(12, rows), wide: columns >= MIN_WIDE };
-  }
-
-  // ---------------------------------------------------------------------
-  // Drawing
-  // ---------------------------------------------------------------------
-
-  header(columns) {
-    const left =
-      theme.paint("heading", "domain-scout") +
-      theme.paint("muted", " / ") +
-      this.term +
-      theme.paint("muted", "." + this.wantedTld);
-    const alt = this.progress(0);
-    const tld = this.progress(1);
-    const right = theme.paint(
-      "muted",
-      tld.answered + "/" + tld.total + " TLDs   " + alt.answered + "/" + alt.total + " names"
-    );
-    const gap = columns - theme.width(left) - theme.width(right);
-    return gap > 1 ? left + " ".repeat(gap) + right : theme.truncate(left, columns);
-  }
-
-  verdictLines(columns) {
-    const row = this.asked;
-    const lines = [];
-    if (row.status === "pending") {
-      lines.push("  " + theme.pad(row.domain, 24) + theme.paint("muted", this.spinner() + " checking"));
-      lines.push(theme.paint("muted", "  asking the registry"));
-      return lines;
-    }
-    const detail =
-      row.status === "taken" ? describeTaken(row) : row.status === "unknown" ? row.reason || "" : "";
-    const name = theme.pad(theme.paint("heading", row.domain), this.nameWidth + 2);
-    lines.push(
-      theme.truncate("  " + name + theme.verdict(row.status) + "  " + detail, columns)
-    );
-    const provenance =
-      row.status === "unknown"
-        ? "no claim is made: the registry would not answer"
-        : "answered by " + (row.source || "nobody");
-    lines.push(theme.paint("muted", theme.truncate("  " + provenance, columns)));
-    return lines;
-  }
-
-  tabs(columns) {
-    const parts = PANES.map((pane, index) => {
-      const counts = this.progress(index);
-      const label = pane.title + " " + counts.total;
-      if (index === this.pane) return theme.paint("selected", "[ " + label + " ]");
-      return theme.paint("muted", "  " + label + "  ");
-    });
-    return theme.truncate("  " + parts.join("   "), columns);
+    return { columns: this.out.columns || 100, rows: this.out.rows || 30 };
   }
 
   spinner() {
     return SPINNER[this.spin % SPINNER.length];
   }
 
-  /**
-   * One list row, selected or not.
-   *
-   * The name column is as wide as the longest name actually on screen, plus a
-   * space, rather than a guessed fraction of the terminal. Guessing gave
-   * "earlystayhotels.comFREE" at fifty eight columns, because a nineteen
-   * character name does not fit an eighteen character column and padding to a
-   * width shorter than the string is a no-op.
-   */
-  rowLine(row, selected, columns) {
-    const nameWidth = Math.min(this.nameWidth + 1, Math.max(12, columns - 22));
+  header(columns) {
+    const total = this.results.length;
+    const checked = this.results.filter(row => row.status !== "pending").length;
+    const left = "  " + theme.paint("selected", "domain-scout") + theme.paint("muted", "  /  ") + this.asked.domain;
+    const right = checked + "/" + total + " checked  ";
+    return theme.pad(theme.truncate(left, Math.max(0, columns - right.length - 2)), columns - right.length) +
+      theme.paint("muted", right);
+  }
+
+  verdictLines(columns) {
+    const row = this.asked;
+    const name = shorten(row.domain, Math.max(5, columns - 22));
+    const status = row.status === "pending" ? theme.paint("muted", "checking " + this.spinner()) :
+      theme.verdict(row.status);
+    const prefix = this.exact ? theme.paint("accent", "> ") : "  ";
+    const star = this.favorites.has(row.domain) ? theme.paint("warn", "*") : " ";
+    const detail = row.status === "taken" ? describeTaken(row) : row.reason || "";
+    const line = prefix + theme.paint(this.exact ? "selected" : "heading", name) + star + "  " + status;
+    const sub = report.evidence(row) || (row.status === "pending" ? "asking the registry" : row.reason);
+    return [line + "  " + detail, theme.paint("muted", "  " + (sub || ""))];
+  }
+
+  tabs(columns) {
+    const titles = columns < 66 ? ["Names", "Zones", "Saved"] : PANES;
+    const parts = titles.map((name, i) => {
+      const label = name + " " + this.rows(i).length;
+      return i === this.pane ? theme.paint("selected", "[ " + label + " ]") : theme.paint("muted", label);
+    });
+    const label = this.filter ? theme.paint("ok", "   F  Likely only") : "";
+    if (theme.width(parts.join("    ")) + theme.width(label) + 2 > columns) return "  " + parts[this.pane] + label;
+    return "  " + parts.join("    ") + label;
+  }
+
+  rowLine(row, selected, columns, nameWidth) {
     const marker = selected ? theme.paint("accent", ">") : " ";
-    const name = selected ? theme.paint("selected", row.domain) : row.domain;
-    let status;
-    if (row.status === "pending") {
-      // Padded to the width of the widest verdict word, so a growing ellipsis
-      // cannot shift the detail column left and right as it animates.
-      status = theme.paint("muted", theme.pad(this.spinner(), 5));
-    } else {
-      status = theme.verdict(row.status);
+    const star = this.favorites.has(row.domain) ? theme.paint("warn", "*") : " ";
+    const label = shorten(row.domain, nameWidth);
+    const name = selected ? theme.paint("selected", label) : label;
+    const status = row.status === "pending" ? theme.paint("muted", theme.pad(this.spinner(), 16)) :
+      theme.verdict(row.status);
+    let info = report.detail(row);
+    if (row.status === "pending") info = row.reads || "";
+    if (row.status === "likely_available") {
+      info = row.reads || (row.source ? new URL(row.source).hostname : row.reason || "");
     }
-    let detail = "";
-    if (row.status === "taken") detail = describeTaken(row);
-    else if (row.status === "unknown") detail = row.reason || "";
-    else if (row.why) detail = row.why;
-    else if (row.reads) detail = row.reads;
-    const head = " " + marker + " " + theme.pad(name, nameWidth) + status + "  ";
-    return theme.truncate(head + theme.paint("muted", detail), columns);
+    const head = " " + marker + star + " " + theme.pad(name, nameWidth) + "  " + status;
+    return head + theme.paint("muted", "  " + info);
+  }
+
+  summary(columns) {
+    const results = this.pane === 2 ? Array.from(this.favorites.values()) : this.results;
+    const counts = report.summary(results);
+    const names = columns >= 62 ? ["likely available", "taken", "restricted", "unknown"] :
+      ["likely", "taken", "restr.", "unk."];
+    return "  " + Object.entries(counts).map(([key, count], i) =>
+      theme.paint(["ok", "warn", "policy", "muted"][i], count + " " + names[i])
+    ).join(columns >= 62 ? "    " : "  ");
+  }
+
+  hints(columns) {
+    const candidates = [
+      "Arrows move   Tab pane   F likely   Space star   B favorites   / search   ? help   Q quit",
+      "Tab pane   F likely   Space star   B saved   / search   ? help   Q quit",
+      "Tab pane   F filter   / search   ? help   Q quit",
+      "/ search   ? help   Q quit",
+      "? help  Q quit", "Q quit", "Q",
+    ];
+    return theme.paint("muted", candidates.find(line => line.length <= columns) || "");
+  }
+
+  clampScroll(visible) {
+    const i = this.pane;
+    const list = this.rows();
+    this.cursor[i] = Math.max(0, Math.min(this.cursor[i], list.length - 1));
+    const cursor = this.cursor[i];
+    const first = Math.max(cursor - visible + 1, Math.min(this.scroll[i], cursor));
+    this.scroll[i] = Math.max(0, Math.min(first, list.length - visible));
   }
 
   render() {
     const { columns, rows } = this.size();
-    const lines = [];
-    lines.push(this.header(columns));
-    lines.push("");
-    for (const line of this.verdictLines(columns)) lines.push(line);
-    lines.push("");
-    lines.push(this.tabs(columns));
-    lines.push(theme.paint("rule", "  " + "-".repeat(Math.max(10, columns - 4))));
-
-    // Everything above and below the list is fixed height, so the list gets
-    // what is left. Two lines are reserved at the bottom for the rule and the
-    // key hints, and one for the message line.
-    const chrome = lines.length + 3;
-    const visible = Math.max(3, rows - chrome);
-    const list = this.rows(this.pane);
-    this.clampScroll(visible);
-    const start = this.scroll[this.pane];
-    const slice = list.slice(start, start + visible);
-    slice.forEach((row, offset) => {
-      lines.push(this.rowLine(row, start + offset === this.cursor[this.pane], columns));
-    });
-    for (let i = slice.length; i < visible; i += 1) lines.push("");
-
-    if (list.length > visible) {
-      const shown = start + slice.length;
-      lines.push(
-        theme.paint("muted", "  " + (start + 1) + " to " + shown + " of " + list.length)
-      );
+    const rule = theme.paint("rule", "  " + "-".repeat(Math.max(0, columns - 4)));
+    let lines = [];
+    if (this.help) {
+      const visible = Math.max(1, rows - 3);
+      this.helpOffset = Math.max(0, Math.min(this.helpOffset, HELP.length - visible));
+      lines = [theme.paint("selected", "  Keyboard shortcuts"), rule,
+        ...HELP.slice(this.helpOffset, this.helpOffset + visible).map(line => "  " + line),
+        "  Up/Down scroll   ? back   Q quit"];
+    } else if (columns < 30 || rows < 10) {
+      lines = [this.hints(columns), "Resize for results"];
     } else {
-      lines.push("");
+      lines = [this.header(columns), "", ...this.verdictLines(columns), "", this.tabs(columns), rule];
+      if (rows < 14) lines = [lines[0], lines[2], lines[5]];
+      const tall = rows >= 16;
+      const visible = rows - lines.length - (tall ? 5 : 3);
+      this.page = visible;
+      this.clampScroll(visible);
+      const list = this.rows();
+      const start = this.scroll[this.pane];
+      const slice = list.slice(start, start + visible);
+      const width = Math.min(columns - 22, Math.max(14, ...list.map(row => row.domain.length)));
+      if (!slice.length) {
+        const empty = this.filter ? "No likely results yet. F shows all." :
+          this.pane === 2 ? "No favorites yet. Press B to return, then Space to save a name." :
+          "No results here. Tab changes pane.";
+        lines.push(theme.paint("muted", "  " + empty));
+      }
+      slice.forEach((row, i) => lines.push(this.rowLine(row,
+        !this.exact && start + i === this.cursor[this.pane], columns, width)));
+      while (lines.length < rows - (tall ? 5 : 3)) lines.push("");
+      if (tall) lines.push(rule);
+      let counts = this.summary(columns);
+      if (list.length > visible) {
+        const range = (start + 1) + " to " + (start + slice.length) + " of " + list.length;
+        if (columns - theme.width(counts) > range.length + 2) {
+          counts = theme.pad(counts, columns - range.length) + theme.paint("muted", range);
+        }
+      }
+      lines.push(counts);
+      const current = this.selected();
+      const source = current && (report.evidence(current) || current.reason);
+      const info = current && [current.why, source].filter(Boolean).join("   ");
+      lines.push("  " + (this.message || theme.paint("muted", info || "")));
+      if (tall) {
+        const actions = "  Enter registrar   C copy   R recheck   E export   S scout   A wider";
+        lines.push(columns >= actions.length ? actions : "  R recheck   E export   C copy");
+      }
+      lines.push("  " + this.hints(columns - 2));
     }
-    lines.push(theme.paint("rule", "  " + "-".repeat(Math.max(10, columns - 4))));
-    lines.push(this.hints(columns));
-
-    const body = lines
-      .slice(0, rows)
-      .map((line) => theme.SCREEN.clearLine + line)
-      .join("\r\n");
+    if (this.prompt !== undefined) {
+      const tail = this.prompt.slice(-Math.max(1, columns - 12));
+      lines = lines.slice(0, Math.max(0, rows - 2));
+      lines.push(this.message || "Enter to search   Esc to cancel", theme.paint("selected", "Search / " + tail + "_"));
+    }
+    const body = lines.slice(0, rows).map(line =>
+      theme.SCREEN.clearLine + theme.truncate(line, columns)).join("\r\n");
     this.out.write(theme.SCREEN.home + body + theme.SCREEN.clearBelow);
   }
 
-  /**
-   * The longest hint line that fits. Truncating the longest one instead used to
-   * leave "a all TLDs   q quit" sliced off at eighty columns, which hides the
-   * only key that gets you out.
-   */
-  hints(columns) {
-    if (this.message) return theme.truncate("  " + this.message, columns);
-    const options = [
-      "up/down move   left/right pane   enter register   c copy   s scout   a all TLDs   q quit",
-      "up/down  left/right pane  enter register  c copy  s scout  a all  q quit",
-      "up/down  tab pane  enter register  c copy  q quit",
-      "up/down  enter  c  q",
-    ];
-    const fits = options.find((line) => line.length + 2 <= columns);
-    return theme.paint("muted", theme.truncate("  " + (fits || options[options.length - 1]), columns));
-  }
-
-  clampScroll(visible) {
-    const list = this.rows(this.pane);
-    if (this.cursor[this.pane] >= list.length) this.cursor[this.pane] = Math.max(0, list.length - 1);
-    const cursor = this.cursor[this.pane];
-    let start = this.scroll[this.pane];
-    if (cursor < start) start = cursor;
-    if (cursor >= start + visible) start = cursor - visible + 1;
-    this.scroll[this.pane] = Math.max(0, Math.min(start, Math.max(0, list.length - visible)));
-  }
-
-  // ---------------------------------------------------------------------
-  // Input
-  // ---------------------------------------------------------------------
-
-  selected() {
-    const list = this.rows(this.pane);
-    return list[this.cursor[this.pane]] || null;
-  }
-
   move(delta) {
-    const list = this.rows(this.pane);
-    if (!list.length) return;
-    const next = this.cursor[this.pane] + delta;
-    this.cursor[this.pane] = Math.max(0, Math.min(list.length - 1, next));
+    const i = this.pane;
+    if (this.exact && delta > 0) {
+      this.exact = false;
+      this.cursor[i] = 0;
+    } else if (!this.cursor[i] && delta === -1 && i !== 2 &&
+        (!this.filter || this.asked.status === "likely_available")) {
+      this.exact = true;
+    } else {
+      this.cursor[i] = Math.max(0, Math.min(this.rows().length - 1, this.cursor[i] + delta));
+    }
     this.dirty = true;
   }
 
+  switchTo(index) {
+    this.pane = index;
+    this.exact = false;
+    this.clampScroll(this.page || 1);
+  }
+
+  finish(outcome = { action: "quit" }) {
+    if (this.finished) return;
+    this.finished = true;
+    this.outcome = outcome;
+    this.cancelChecks();
+    this.session.abort();
+    this.resolve(outcome);
+  }
+
   async handle(key) {
-    const { rows } = this.size();
-    const page = Math.max(1, rows - 12);
+    if (this.finished) return;
+    this.dirty = true;
     this.message = "";
+    if (key === "ctrl-c" || key === "ctrl-d") return this.finish();
+    if (this.prompt !== undefined) {
+      if (key === "escape") this.prompt = undefined;
+      else if (key === "backspace") this.prompt = Array.from(this.prompt).slice(0, -1).join("");
+      else if (key === "enter") {
+        try {
+          this.finish({ action: "scout", ...parseTerm(this.prompt) });
+        } catch (error) {
+          this.message = theme.paint("bad", error.message);
+        }
+      } else if (key.length === 1 && this.prompt.length < 2048) this.prompt += key;
+      return;
+    }
+    if (key === "q") return this.finish();
+    if (this.help) {
+      if (["escape", "?"].includes(key)) this.help = false;
+      if (key === "up") this.helpOffset--;
+      if (key === "down") this.helpOffset++;
+      return;
+    }
+    const row = this.selected();
     switch (key) {
-      case "up":
-        this.move(-1);
+      case "up": return this.move(-1);
+      case "down": return this.move(1);
+      case "pageup": return this.move(-(this.page || 1));
+      case "pagedown": return this.move(this.page || 1);
+      case "home": this.exact = false; this.cursor[this.pane] = 0; return;
+      case "end": this.exact = false; this.cursor[this.pane] = Math.max(0, this.rows().length - 1); return;
+      case "left": return this.switchTo(0);
+      case "right": return this.switchTo(1);
+      case "tab": return this.switchTo(this.pane === 0 ? 1 : 0);
+      case "enter": return this.register();
+      case "c": return this.copy();
+      case "s": return this.rescout();
+      case "a": return this.finish({ action: "all", term: this.term, wantedTld: this.wantedTld });
+      case "escape": return this.finish();
+      case "?": this.help = true; this.helpOffset = 0; return;
+      case "f": {
+        const selected = PANES.map((_, i) => this.rows(i)[this.cursor[i]]);
+        this.filter = !this.filter;
+        this.cursor = selected.map((item, i) => Math.max(0, this.rows(i).indexOf(item)));
+        this.exact = this.exact && (!this.filter || this.asked.status === "likely_available");
         return;
-      case "down":
-        this.move(1);
+      }
+      case "space":
+        if (!row) return;
+        if (this.favorites.has(row.domain)) this.favorites.delete(row.domain);
+        else if (row.status === "pending") this.message = "Still checking " + row.domain;
+        else this.favorites.set(row.domain, { ...row });
+        this.clampScroll(this.page || 1);
         return;
-      case "pageup":
-        this.move(-page);
+      case "b":
+        if (this.pane === 2) return this.switchTo(this.previousPane);
+        this.previousPane = this.pane;
+        return this.switchTo(2);
+      case "e":
+        try {
+          const saved = this.pane === 2;
+          const list = saved ? Array.from(this.favorites.values()) : this.results;
+          const file = report.exportRows(list, saved, this.directory);
+          this.message = theme.paint("ok", "Exported " + file);
+        } catch (error) {
+          this.message = theme.paint("bad", error.code || error.message);
+        }
         return;
-      case "pagedown":
-        this.move(page);
+      case "/":
+        this.cancelChecks();
+        this.prompt = "";
         return;
-      case "home":
-        this.cursor[this.pane] = 0;
-        this.dirty = true;
-        return;
-      case "end":
-        this.cursor[this.pane] = Math.max(0, this.rows(this.pane).length - 1);
-        this.dirty = true;
-        return;
-      case "left":
-        this.pane = 0;
-        this.dirty = true;
-        return;
-      case "right":
-        this.pane = 1;
-        this.dirty = true;
-        return;
-      case "tab":
-        this.pane = this.pane === 0 ? 1 : 0;
-        this.dirty = true;
-        return;
-      case "enter":
-        await this.register();
-        return;
-      case "c":
-        await this.copy();
-        return;
-      case "s":
-        this.rescout();
-        return;
-      case "a":
-        this.outcome = { action: "all", term: this.term, wantedTld: this.wantedTld };
-        this.finished = true;
-        return;
-      case "q":
-      case "escape":
-      case "ctrl-c":
-      case "ctrl-d":
-        this.outcome = { action: "quit" };
-        this.finished = true;
-        return;
-      default:
+      case "r":
+        if (!row) return;
+        this.cancelChecks();
+        this.filter = false;
+        this.cursor[this.pane] = Math.max(0, this.rows().findIndex(item => item.domain === row.domain));
+        this.replace(row.domain, { status: "pending" });
+        this.check([row.domain]);
         return;
     }
   }
@@ -428,73 +421,109 @@ class View {
   async register() {
     const row = this.selected();
     if (!row) return;
-    if (row.status === "pending") {
-      this.message = theme.paint("muted", "still checking " + row.domain);
-      this.dirty = true;
-      return;
-    }
-    if (row.status === "taken") {
-      // Refusing rather than opening a registrar that will only say the same
-      // thing. The reason is already on the row.
-      this.message = theme.paint("warn", row.domain + " is taken, so there is nothing to register");
-      this.dirty = true;
+    if (row.status !== "likely_available") {
+      this.message = row.status === "pending" ? "still checking " + row.domain :
+        row.domain + " is " + row.status + ". Only likely available names can be opened.";
       return;
     }
     const url = this.registrarTemplate.replace("{domain}", encodeURIComponent(row.domain));
-    const opened = await openUrl(url, this.opener || opener());
-    this.message = opened.ok
-      ? theme.paint("ok", "opened a registrar search for " + row.domain)
-      : theme.paint("bad", "could not open a browser: " + opened.reason);
+    const result = await openUrl(url, this.opener);
+    this.message = result.ok ? theme.paint("ok", "Registrar search requested for " + row.domain) :
+      theme.paint("bad", "Could not open a browser: " + result.reason);
     this.dirty = true;
   }
 
   async copy() {
     const row = this.selected();
     if (!row) return;
-    const result = await copyText(row.domain, this.clipboard || clipboard());
-    this.message = result.ok
-      ? theme.paint("ok", "copied " + row.domain)
-      : theme.paint("bad", "could not copy: " + result.reason + ". The name is " + row.domain);
+    const result = await copyText(row.domain, this.clipboard, this.session.signal);
+    this.message = result.ok ? theme.paint("ok", "Copied " + row.domain) :
+      theme.paint("bad", "Could not copy: " + result.reason + ". The name is " + row.domain);
     this.dirty = true;
   }
 
   rescout() {
     const row = this.selected();
-    if (!row) return;
-    const parts = row.domain.split(".");
-    this.outcome = { action: "scout", term: parts[0], wantedTld: parts.slice(1).join(".") };
-    this.finished = true;
+    if (row) this.finish({ action: "scout", ...parseTerm(row.domain) });
   }
 
-  // ---------------------------------------------------------------------
-  // Lifecycle
-  // ---------------------------------------------------------------------
+  // Preserve the word breakdown, but never carry dates, source or a registrar
+  // over from a previous answer. Keep focus stable as filtered rows arrive.
+  replace(domain, answer) {
+    const focus = this.selected();
+    const update = row => {
+      const { reads, why, pattern } = row;
+      for (const key of Object.keys(row)) delete row[key];
+      Object.assign(row, { domain, reads, why, pattern }, answer);
+    };
+    for (const row of this.results) if (row.domain === domain) update(row);
+    const saved = this.favorites.get(domain);
+    if (saved) update(saved);
+    if (focus && !this.exact) {
+      const index = this.rows().indexOf(focus);
+      if (index >= 0) this.cursor[this.pane] = index;
+    }
+    this.dirty = true;
+  }
+
+  absorb(answer) {
+    if (!this.finished) this.replace(answer.domain, answer);
+  }
+
+  cancelChecks() {
+    this.controller?.abort();
+    for (const domain of this.checking || []) {
+      this.replace(domain, { status: "unknown", reason: "check stopped" });
+    }
+    this.checking = new Set();
+  }
+
+  check(domains) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.controller = controller;
+    this.checking = new Set(domains);
+    const job = rdap.lookupMany(domains, {
+      ...this.lookupOptions, signal,
+      onResult: answer => {
+        if (signal.aborted || controller !== this.controller || this.finished) return;
+        this.checking.delete(answer.domain);
+        this.absorb(answer);
+      },
+    }).catch(() => {
+      if (signal.aborted) return;
+      for (const domain of this.checking) this.absorb({ domain, status: "unknown", reason: "lookup failed" });
+      this.checking.clear();
+    });
+    this.pending.add(job);
+    job.finally(() => this.pending.delete(job));
+  }
 
   start() {
+    this.wasRaw = Boolean(this.input.isRaw);
     this.out.write(theme.SCREEN.enter + theme.SCREEN.hideCursor + theme.SCREEN.clear);
     if (this.input.isTTY) this.input.setRawMode(true);
-    this.input.resume();
     this.input.setEncoding("utf8");
-
-    this.onData = (chunk) => {
+    this.onEnd = () => this.finish();
+    this.onResize = () => { this.dirty = true; };
+    this.onData = chunk => {
       for (const key of keys.decode(chunk)) {
-        this.queue = this.queue || Promise.resolve();
-        this.queue = this.queue.then(() => this.handle(key));
+        if (this.finished) break;
+        this.handle(key).catch(error => {
+          this.message = theme.paint("bad", error.message);
+          this.dirty = true;
+        });
       }
     };
-    this.onResize = () => {
-      this.dirty = true;
-    };
     this.input.on("data", this.onData);
+    this.input.on("end", this.onEnd);
+    this.input.on("close", this.onEnd);
     this.out.on("resize", this.onResize);
+    this.input.resume();
 
     this.timer = setInterval(() => {
-      const pending =
-        this.asked.status === "pending" ||
-        this.alternatives.some((r) => r.status === "pending") ||
-        this.tlds.some((r) => r.status === "pending");
-      if (pending) {
-        this.spin += 1;
+      if (this.checking?.size) {
+        this.spin++;
         this.dirty = true;
       }
       if (this.dirty) {
@@ -506,87 +535,50 @@ class View {
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
-    if (this.onData) this.input.removeListener("data", this.onData);
-    if (this.onResize) this.out.removeListener("resize", this.onResize);
-    if (this.input.isTTY) this.input.setRawMode(false);
+    if (this.stopped) return;
+    this.stopped = true;
+    this.finish();
+    clearInterval(this.timer);
+    if (this.onData) {
+      this.input.removeListener("data", this.onData);
+      this.input.removeListener("end", this.onEnd);
+      this.input.removeListener("close", this.onEnd);
+      this.out.removeListener("resize", this.onResize);
+    }
+    if (this.input.isTTY) this.input.setRawMode(this.wasRaw);
     this.input.pause();
     this.out.write(theme.SCREEN.showCursor + theme.SCREEN.leave);
   }
-
-  /** Fill a row in place, wherever it lives. */
-  absorb(answer) {
-    if (answer.domain === this.asked.domain) Object.assign(this.asked, answer);
-    for (const list of [this.alternatives, this.tlds]) {
-      for (const row of list) {
-        if (row.domain === answer.domain) Object.assign(row, answer);
-      }
-    }
-    this.dirty = true;
-  }
-
-  /** Resolves when the user asks to leave, or when a signal tears us down. */
-  waitForExit() {
-    return new Promise((resolve) => {
-      const poll = setInterval(() => {
-        if (this.finished) {
-          clearInterval(poll);
-          resolve(this.outcome);
-        }
-      }, 40);
-    });
-  }
 }
 
-/**
- * Run the interactive view to completion.
- *
- * The RDAP sweep and the interface share a process, so the sweep is started and
- * deliberately not awaited: the interface is live while the answers are still
- * arriving, and a user who has seen enough can leave in the middle of it. An
- * abandoned sweep is only some in flight HTTPS requests, which the process exit
- * discards.
- */
 async function run(options) {
   const view = new View(options);
-  const restore = () => view.stop();
-  process.once("SIGINT", () => {
-    restore();
-    process.exit(130);
-  });
-  process.once("SIGTERM", () => {
-    restore();
-    process.exit(143);
-  });
-
-  view.start();
-
-  // The asked for domain leads the queue so the headline verdict lands first,
-  // and it has to be named here explicitly: it is deliberately absent from the
-  // TLD rows, which is where the rest of the queue comes from.
-  const queue = [view.asked.domain]
-    .concat(view.tlds.map((r) => r.domain))
-    .concat(view.alternatives.map((r) => r.domain));
-  const sweep = rdap
-    .lookupMany(queue, {
-      ...options.lookupOptions,
-      onResult: (answer) => view.absorb(answer),
-    })
-    .catch(() => []);
-
-  const outcome = await view.waitForExit();
-  view.stop();
-  void sweep;
-  return outcome;
+  const signals = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, exit: 0 };
+  const handlers = new Map();
+  try {
+    for (const [event, code] of Object.entries(signals)) {
+      const stop = () => {
+        if (code) process.exitCode = code;
+        view.stop();
+      };
+      handlers.set(event, stop);
+      process.once(event, stop);
+    }
+    view.start();
+    // Interleave the two panes. The .com host is serialized, so queuing
+    // every suggestion first would leave many independent registries idle.
+    const queue = [view.asked.domain];
+    for (let i = 0; i < Math.max(view.alternatives.length, view.tlds.length); i++) {
+      if (view.tlds[i]) queue.push(view.tlds[i].domain);
+      if (view.alternatives[i]) queue.push(view.alternatives[i].domain);
+    }
+    view.check(queue);
+    return await view.exit;
+  } finally {
+    for (const [event, handler] of handlers) process.removeListener(event, handler);
+    view.stop();
+    await Promise.allSettled(view.pending);
+  }
 }
 
-module.exports = {
-  run,
-  View,
-  DEFAULT_REGISTRAR,
-  describeTaken,
-  opener,
-  clipboard,
-  openUrl,
-  copyText,
-};
+module.exports = { run, View, DEFAULT_REGISTRAR, describeTaken, opener, clipboard, openUrl, copyText };

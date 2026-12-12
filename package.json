@@ -1,14 +1,16 @@
 {
   "name": "domain-scout",
-  "version": "2.0.0",
-  "description": "RDAP backed domain availability, every TLD in one view, and .com alternatives built only from real English words",
+  "version": "3.0.0",
+  "description": "Check domain names over RDAP and explore real-word .com alternatives in the terminal",
   "bin": {
     "domain-scout": "bin/domain-scout.js"
   },
   "main": "src/rdap.js",
   "scripts": {
     "scout": "node bin/domain-scout.js",
-    "test": "node --test test/"
+    "test": "node --test",
+    "check:package": "node scripts/check-package.js",
+    "check:tag": "node scripts/check-tag.js"
   },
   "keywords": [
     "rdap",
@@ -21,5 +23,15 @@
   "engines": {
     "node": ">=18"
   },
-  "dependencies": {}
+  "dependencies": {},
+  "author": "Mikheil Kuzmidi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mikheilkuzmidi/domain-scout.git"
+  },
+  "files": [
+    "bin",
+    "src",
+    "data"
+  ]
 }

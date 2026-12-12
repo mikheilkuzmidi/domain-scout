@@ -1,31 +1,10 @@
 "use strict";
 
-/**
- * Colour, and the only place in this tool that writes an escape sequence.
- *
- * Everything else asks for a meaning and gets back a string. That indirection
- * is not architecture for its own sake: the tool prints the same verdict from
- * three places (the interactive view, the text report and the audit), and when
- * each of them picks its own green they drift, which is how "TAKEN" ended up
- * looking exactly like "FREE" in the first version of this tool. One palette,
- * named by meaning, is the fix.
- *
- *   ok      green    available, the answer you were hoping for
- *   warn    yellow   taken. A warning rather than an error, because someone
- *                    else owning a domain is not a fault, it is just the news
- *   bad     red      reserved for the tool failing, never for a verdict
- *   muted   dim      provenance, hints, and anything you read second
- *   accent  cyan     the selected row and the pane titles
- *
- * Colour is off unless stdout is a terminal, so a piped or redirected run is
- * byte for byte what it always was. NO_COLOR turns it off even on a terminal,
- * and FORCE_COLOR turns it on even when piped, which is what a recorder or a
- * CI log viewer needs.
- */
-
+// Shared terminal palette and screen control. Plain streams stay unstyled.
 const CODES = {
   ok: "32",
   warn: "33",
+  policy: "35",
   bad: "31",
   accent: "36",
   muted: "2",
@@ -55,11 +34,13 @@ function paint(name, text, stream) {
 }
 
 /** The status word for a verdict, already coloured and padded to one width. */
-const VERDICT_STYLE = { available: "ok", taken: "warn", unknown: "muted" };
-const VERDICT_WORD = { available: "FREE ", taken: "TAKEN", unknown: "?    " };
+const VERDICT_STYLE = { likely_available: "ok", taken: "warn", restricted: "policy", unknown: "muted" };
+const VERDICT_WORD = {
+  likely_available: "LIKELY AVAILABLE", taken: "TAKEN", restricted: "RESTRICTED", unknown: "UNKNOWN",
+};
 
 function verdict(status, stream) {
-  const word = VERDICT_WORD[status] || "?    ";
+  const word = (VERDICT_WORD[status] || "UNKNOWN").padEnd(16);
   return paint(VERDICT_STYLE[status] || "muted", word, stream);
 }
 

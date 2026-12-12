@@ -27,6 +27,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const words = require("../src/words.js");
+const { buildWords, download } = require("./build-words.js");
 
 const ROOT = path.join(__dirname, "..");
 const OUT_PATH = path.join(ROOT, "data", "related.json");
@@ -39,7 +40,7 @@ const ARCHIVE_URL = "https://wordnetcode.princeton.edu/wn3.1.dict.tar.gz";
 //
 // The order is not the obvious one and the reason is worth writing down.
 // Synonyms first: a synonym of the head noun is the substitution that reads as
-// a deliberate choice, earlystay to earlyrest. Narrower second, and this is the
+// a deliberate choice, riverstone to riverrock. Narrower second, and this is the
 // surprise, because a narrower word is more concrete and concrete words make
 // better names: the useful half of "hotel" is inn, resort, spa, lodge, hostel,
 // all of them hyponyms. Broader is last and nearly useless, since the parent of
@@ -158,7 +159,23 @@ function key(offset, ssType) {
   return pos + offset;
 }
 
-function collect(synsets) {
+// Index files put the primary sense first. Keep a small, separate index
+// for naming so the complete relation map stays available for inspection.
+function primarySenses(dict) {
+  const primary = new Map();
+  for (const file of ["index.noun", "index.adj"]) {
+    const lines = fs.readFileSync(path.join(dict, file), "latin1").split("\n");
+    for (const line of lines) {
+      if (!line || line.startsWith(" ")) continue;
+      const fields = line.trim().split(/ +/);
+      const [lemma, pos, count] = fields;
+      if (words.isCommonWord(lemma)) primary.set(pos + lemma, pos + fields.at(-Number(count)));
+    }
+  }
+  return primary;
+}
+
+function collect(synsets, primary) {
   // lemma -> Map(related lemma -> best relation code)
   const related = new Map();
 
@@ -190,8 +207,9 @@ function collect(synsets) {
     return synset ? synset.lemmas : [];
   };
 
-  for (const synset of synsets.values()) {
-    const own = synset.lemmas.filter((l) => usableLemma(l) && words.isCommonWord(l));
+  for (const [id, synset] of synsets) {
+    const own = synset.lemmas.filter(l => usableLemma(l) && words.isCommonWord(l) &&
+      (!primary || primary.get(id[0] + l) === id));
     if (!own.length) continue;
 
     // Synonyms: everything else sharing this synset. For adjectives, "similar
@@ -294,9 +312,7 @@ function ensureDict(explicit) {
   console.error("WordNet is not here yet, fetching it from Princeton.");
   fs.mkdirSync(WORK_DIR, { recursive: true });
   const archive = path.join(WORK_DIR, "wn3.1.dict.tar.gz");
-  execFileSync("curl", ["-sSL", "--max-time", "300", "-o", archive, ARCHIVE_URL], {
-    stdio: "inherit",
-  });
+  download(archive, ARCHIVE_URL);
   execFileSync("tar", ["xzf", archive, "-C", WORK_DIR], { stdio: "inherit" });
   if (!fs.existsSync(path.join(dict, "data.noun"))) {
     throw new Error("the archive did not contain dict/data.noun");
@@ -319,7 +335,7 @@ function writeLicence(dict) {
     LICENCE_PATH,
     [
       "WordNet 3.1 licence, as shipped in the WordNet database files.",
-      "data/related.json in this repository is derived from that database.",
+      "The broad dictionary and both relation maps are derived from that database.",
       "",
       ...lines,
       "",
@@ -332,6 +348,8 @@ function main(argv) {
   const dictIndex = argv.indexOf("--dict");
   const dict = ensureDict(dictIndex === -1 ? null : argv[dictIndex + 1]);
 
+  if (argv.includes("--rebuild-words")) buildWords(dict, WORK_DIR);
+
   const synsets = new Map();
   for (const file of POS_FILES) {
     const filePath = path.join(dict, file);
@@ -341,6 +359,16 @@ function main(argv) {
   console.error(synsets.size + " synsets read");
 
   const map = finalise(collect(synsets));
+  const first = finalise(collect(synsets, primarySenses(dict)));
+  const primary = {};
+  for (const [head, entries] of Object.entries(first)) {
+    const matches = entries.filter(entry => /^[sn]:[na]:/.test(entry) && map[head].includes(entry));
+    if (matches.length) primary[head] = matches;
+  }
+  const rows = Object.entries(primary).map(([head, entries]) =>
+    "  " + JSON.stringify(head) + ": " + JSON.stringify(entries));
+  fs.writeFileSync(path.join(ROOT, "data/primary.json"), "{\n" + rows.join(",\n") + "\n}\n");
+
   const keys = Object.keys(map);
   const values = keys.reduce((n, k) => n + map[k].length, 0);
 

@@ -1,5 +1,5 @@
 WordNet 3.1 licence, as shipped in the WordNet database files.
-data/related.json in this repository is derived from that database.
+The broad dictionary and both relation maps are derived from that database.
 
 This software and database is being provided to you, the LICENSEE, by  
 Princeton University under the following license.  By obtaining, using  

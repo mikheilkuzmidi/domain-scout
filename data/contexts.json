@@ -1,0 +1,15 @@
+[
+  { "topic": "lodging", "heads": ["stay", "hotel", "room", "inn", "lodge", "resort", "hostel", "suite"], "words": ["rest", "inn", "lodge", "suite", "room", "haven", "resort", "cabin", "retreat", "hostel", "spa"] },
+  { "topic": "travel", "heads": ["travel", "tour", "trip", "journey", "flight"], "words": ["trip", "tour", "journey", "trek", "escape", "flight", "guide"] },
+  { "topic": "payments", "heads": ["pay", "cash", "bank", "wallet", "payment", "money", "coin"], "words": ["cash", "card", "wallet", "bank", "fund", "coin", "credit", "checkout"] },
+  { "topic": "payroll", "heads": ["pay", "wage", "salary"], "cues": ["job", "work", "staff", "team", "employee"], "words": ["wage", "salary", "earnings", "pay"] },
+  { "topic": "daylight", "heads": ["sunrise", "dawn", "morning", "sunset"], "words": ["dawn", "morning", "aurora", "glow", "light", "sky"] },
+  { "topic": "natural stone", "heads": ["stone", "rock", "gem", "marble", "crystal"], "words": ["rock", "gem", "marble", "crystal", "boulder", "stone"] },
+  { "topic": "security", "heads": ["guard", "safety", "shield", "security"], "words": ["safety", "shield", "security", "guard", "vault", "protection"] },
+  { "topic": "navigation", "heads": ["path", "route", "trail", "road", "track"], "words": ["way", "trail", "route", "path", "track", "road", "lane"] },
+  { "topic": "scenery", "heads": ["view", "vista", "scene"], "words": ["vista", "scene", "view", "sky", "light", "peak"] },
+  { "topic": "plants", "heads": ["mint", "herb", "leaf", "garden"], "words": ["leaf", "herb", "garden", "mint", "green"] },
+  { "topic": "currency", "heads": ["mint"], "cues": ["coin", "money", "cash", "gold"], "words": ["coin", "bank", "cash", "vault"] },
+  { "topic": "coffee", "heads": ["coffee", "cafe"], "words": ["cafe", "coffee", "bean", "cup", "java"] },
+  { "topic": "color", "heads": ["blue", "aqua"], "words": ["navy", "aqua", "sapphire", "blue"] }
+]

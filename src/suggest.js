@@ -1,36 +1,9 @@
 "use strict";
 
-/**
- * Real word alternatives.
- *
- * The rule, stated precisely: a suggestion is built only from ordinary English
- * words. Nothing here drops a vowel, swaps a letter for a lookalike, or coins a
- * syllable. "Ordinary English word" is decided by data, not by taste: a token
- * counts only if it appears in data/words-common.txt, the frequency ordered
- * everyday word list. Every finished name is then read back with segment() and
- * has to survive that reading, so a name cannot sneak through by accident.
- *
- * Where the words come from, in the order they are preferred.
- *
- *   1. The curated theme list for the head noun (data/affixes.json). Twenty
- *      four head nouns, hand written, and better than anything derived: it
- *      knows that a "stay" wants "hotels", "rooms", "suites", "booking", which
- *      is editorial knowledge no lexical database holds.
- *   2. Substitution of the head noun with a word that means the same thing, from
- *      data/related.json: earlystay becomes earlyrest. This is the pattern that
- *      makes a suggestion read as a choice rather than a bolted on suffix, and
- *      nothing in the earlier version of this file could produce it.
- *   3. Substitution with a narrower word. A narrower word is more concrete and
- *      concrete words make better names: hotel yields inn, resort, spa, lodge.
- *   4. The curated prefixes and suffixes: get, try, join, hq, hub, labs.
- *   5. A related word appended, which is the generalised form of a theme word.
- *
- * Tiers 1 and 4 are the seventy curated tokens the tool has always used. They
- * are kept because they are good, not out of sentiment; what they are not is
- * sufficient, since they cover twenty four head nouns out of nearly ten
- * thousand. Tiers 2, 3 and 5 reach the other 5,657 words WordNet knows about.
- */
-
+// Added words must be in the everyday list. A coined input may survive
+// intact, but it never serves as evidence of an English word or relation.
+const contexts = require("../data/contexts.json");
+const primary = require("../data/primary.json");
 const fs = require("fs");
 const path = require("path");
 const words = require("./words.js");
@@ -70,6 +43,9 @@ function assertVocabulary(affixes) {
   for (const [key, list] of Object.entries(affixes.themes)) {
     check(key, "theme key");
     for (const word of list) check(word, "theme[" + key + "]");
+  }
+  for (const { topic, heads, words, cues = [] } of contexts) {
+    for (const word of [...heads, ...words, ...cues]) check(word, topic);
   }
   if (offenders.length) {
     throw new Error(
@@ -207,7 +183,17 @@ function breakdown(explained) {
  * three words that do not add up to anything.
  */
 function readTerm(term) {
-  const readings = words.segment(term) || [];
+  let readings = words.segment(term) || [];
+  // Prefer "book + room" over a rare dictionary entry for "bookroom".
+  if (readings.length === 1 && !words.isCommonWord(term)) {
+    for (let i = 3; i <= term.length - 3; i++) {
+      const parts = [term.slice(0, i), term.slice(i)];
+      if (parts.every(words.isCommonWord) && contexts.some(c => c.heads.includes(parts[1]))) {
+        readings = parts;
+        break;
+      }
+    }
+  }
   return {
     readings,
     head: readings.length ? readings[readings.length - 1] : "",
@@ -224,174 +210,128 @@ function themeWordsFor(term, affixes) {
   if (!readings.length) return [];
   for (let i = readings.length - 1; i >= 0; i -= 1) {
     const list = affixes.themes[readings[i]];
-    if (list) return list.slice();
+    if (Array.isArray(list)) return list.slice();
   }
   return [];
 }
 
-// Lower is better throughout.
-//
-// The pattern base is the editorial ranking of the five sources, and it is the
-// biggest term in the score because which pattern a name came from predicts its
-// quality better than anything measurable about the name itself.
-const PATTERN_BASE = {
-  theme: 0,
-  "synonym swap": 2,
-  "narrower swap": 4,
-  prefix: 6,
-  "related suffix": 14,
-  suffix: 16,
-};
-
-// How much a relation is trusted. Same ordering as the build script, restated
-// here because this is where it costs something.
-const RELATION_PENALTY = { s: 0, n: 2, t: 7, b: 14 };
-
-// A word this common is a function word or an auxiliary: be, get, do, go, act.
-// Appended to a term it produces staybe and stayact, which are not names. The
-// curated tokens are exempt, because "get" and "my" were chosen deliberately
-// and getcalendly.com is a real pattern that works.
-const TOO_GENERIC_RANK = 400;
-const TOO_GENERIC_PENALTY = 9;
-
-// One point per character. It used to be 1.5, which was harmless while every
-// candidate contained the whole term and they were all roughly the same length.
-// Substitutions are much shorter, so at 1.5 a nine letter swap beat a fifteen
-// letter theme name by nine points before either pattern had said anything, and
-// length decided the whole ranking. At 1.0 the pattern leads and length orders
-// names within a pattern, which is the intended reading.
-const LENGTH_WEIGHT = 1.0;
-
-function score(candidate) {
-  let total =
-    (PATTERN_BASE[candidate.pattern] || 0) +
-    candidate.sourceIndex * 1.5 +
-    candidate.label.length * LENGTH_WEIGHT;
-  if (candidate.relation) {
-    total += RELATION_PENALTY[candidate.relation] || 0;
-    if (words.commonRank(candidate.addedWord) < TOO_GENERIC_RANK) {
-      total += TOO_GENERIC_PENALTY;
-    }
-  }
-  return total;
+// A modifier can disambiguate the same head: staff pay and fast pay have
+// different uses. Never present an editorial choice as a WordNet synonym.
+function contextFor(head, modifiers) {
+  const groups = contexts.filter(group => group.heads.includes(head));
+  return groups.find(group => group.cues?.some(word => modifiers.includes(word))) ||
+    groups.find(group => !group.cues);
 }
 
-/**
- * Why a candidate's added word is related to the term, in a sentence. Printed
- * by the audit and shown beside the name in the interactive view, because a
- * suggestion the reader cannot account for is a suggestion they will not trust.
- */
 function provenance(candidate) {
-  if (!candidate.relation) {
-    const entry = loadAffixes().vocabulary.get(candidate.addedWord);
-    return entry && entry.note ? entry.note : "";
+  const { addedWord, relatedTo, pattern, relation, topic } = candidate;
+  if (relation) {
+    return "WordNet: " + addedWord + " " + words.RELATION_NAMES[relation] + " " + relatedTo;
   }
-  const verb = words.RELATION_NAMES[candidate.relation];
-  const pos = words.PART_OF_SPEECH[candidate.pos] || "";
-  return (
-    candidate.addedWord +
-    " " +
-    verb +
-    " " +
-    candidate.relatedTo +
-    (pos ? " (" + pos + ")" : "")
-  );
+  if (topic) return topic + " word for " + relatedTo;
+  if (pattern === "theme") return "theme word for " + relatedTo;
+  return loadAffixes().vocabulary.get(addedWord)?.note || "";
 }
 
-/**
- * Build real word .com alternatives for a term. Returns candidates in rank
- * order, each one already explained and ready to be checked against RDAP.
- */
+// Lower is better. Short names get a head start, especially when the word
+// boundary is easy to say. Keep room for several ways of keeping the root.
+function score(candidate) {
+  const { pattern, label, sourceIndex, topic, addedWord } = candidate;
+  const base = { prefix: 3, suffix: 4, theme: 1 }[pattern] ?? (topic ? 0 : 3);
+  const support = topic && candidate.relation ? -2.5 : 0;
+  const seam = /[^aeiouy]{4}|[aeiou]{3}/.test(label) ? 3 : 0;
+  const length = label.length + Math.max(0, label.length - 12) * 0.6;
+  const penalty = addedWord === "hq" ? 3 : 0;
+  return base + support + sourceIndex * 1.2 + length + seam + penalty;
+}
+
+function variant(word) {
+  return word.replace(/(.)\1/g, "$1").replace(/(?:ing|s)$/, "");
+}
+
+// A short run of one pattern is useful. A page of near-identical prefixes
+// hides the other options. Re-rank after each pick, with stable tie breaks.
+function diverse(pool, limit, root) {
+  const result = [];
+  const used = new Set([variant(root)]);
+  const counts = new Map();
+  while (pool.length && result.length < limit) {
+    let best = null;
+    let lowest = Infinity;
+    for (const candidate of pool) {
+      if (used.has(variant(candidate.label))) continue;
+      const family = candidate.family;
+      const count = counts.get(family) || 0;
+      const value = candidate.score + count * 2 + (result.at(-1)?.family === family ? 2 : 0);
+      if (value < lowest || (value === lowest && candidate.label < best.label)) {
+        best = candidate;
+        lowest = value;
+      }
+    }
+    if (!best) break;
+    used.add(variant(best.label));
+    counts.set(best.family, (counts.get(best.family) || 0) + 1);
+    result.push(best);
+  }
+  return result;
+}
+
 function suggest(term, options = {}) {
   const root = String(term).toLowerCase().trim();
+  if (!/^[a-z]+$/.test(root) || root.length > 24) return [];
   const affixes = loadAffixes();
-  const limit = options.limit || 40;
+  const { head, modifiers, readings } = readTerm(root);
+  const topic = contextFor(head, modifiers);
+  const pool = [];
   const seen = new Set([root]);
-  const out = [];
-  const { head, modifiers } = readTerm(root);
 
-  const add = (label, pattern, addedWord, sourceIndex, extra = {}) => {
-    if (seen.has(label)) return;
-    // A name that still contains the term is explained against the term, so the
-    // breakdown can say "get + early + stay". A substitution no longer contains
-    // it and is explained as a composite of real words instead.
-    const explained = label.includes(root)
-      ? explain(label, root, { vocabulary: affixes.vocabulary })
-      : explainComposite(label, { vocabulary: affixes.vocabulary });
+  function add(label, pattern, addedWord, sourceIndex, extra = {}) {
+    if (seen.has(label) || readings.includes(addedWord)) return;
+    const explained = label.includes(root) ? explain(label, root) : explainComposite(label);
     if (!explained.ok) return;
     seen.add(label);
     const candidate = {
-      label,
-      pattern,
-      addedWord,
-      sourceIndex,
-      parts: explained.parts,
-      reads: breakdown(explained),
-      relation: extra.relation || null,
-      pos: extra.pos || null,
-      relatedTo: extra.relatedTo || null,
+      label, pattern, addedWord, sourceIndex,
+      parts: explained.parts, reads: breakdown(explained),
+      relation: null, pos: null, relatedTo: null, ...extra,
     };
     candidate.why = provenance(candidate);
-    out.push(candidate);
-  };
-
-  // 1. Curated theme words for the head noun.
-  themeWordsFor(root, affixes).forEach((word, i) => add(root + word, "theme", word, i));
-
-  // 2 and 3. Swap the head noun for a word that means the same thing, or for a
-  // narrower one. The modifiers are kept, which is what preserves the sense of
-  // the original name: early + stay becomes early + rest, not rest on its own.
-  if (head) {
-    const prefix = modifiers.join("");
-    words.related(head).forEach((entry) => {
-      if (!usableForNaming(entry)) return;
-      if (entry.relation !== "s" && entry.relation !== "n") return;
-      const pattern = entry.relation === "s" ? "synonym swap" : "narrower swap";
-      add(prefix + entry.word, pattern, entry.word, entry.index, {
-        relation: entry.relation,
-        pos: entry.pos,
-        relatedTo: head,
-      });
-    });
+    candidate.family = pattern.endsWith("swap") ? "swap" : pattern;
+    candidate.score = score(candidate);
+    pool.push(candidate);
   }
 
-  // 4. The curated prefixes and suffixes.
-  affixes.prefixes.forEach((entry, i) => add(entry.word + root, "prefix", entry.word, i));
-  affixes.suffixes.forEach((entry, i) => add(root + entry.word, "suffix", entry.word, i));
+  const related = words.related(head).filter(entry => usableForNaming(entry) &&
+    ["s", "n"].includes(entry.relation));
+  const stem = modifiers.join("");
+  const choices = topic ? topic.words : related.filter(entry => {
+    // Outside a known topic, require the primary reading and corroboration
+    // from the other direction. Avoid stray associations from rare senses.
+    const key = [entry.relation, entry.pos, entry.word].join(":");
+    return primary[head]?.includes(key) && words.commonRank(entry.word) > 400 &&
+      words.related(entry.word).some(back => back.word === head && back.pos === entry.pos &&
+        back.relation === (entry.relation === "s" ? "s" : "b"));
+  }).map(entry => entry.word);
 
-  // 5. A related word appended, the generalised form of a theme word. Sister
-  // terms earn their keep here: they are too loose to swap in for the head
-  // noun, but beside the whole term they read as a category.
-  if (head) {
-    words.related(head).forEach((entry) => {
-      if (!usableForNaming(entry)) return;
-      add(root + entry.word, "related suffix", entry.word, entry.index, {
-        relation: entry.relation,
-        pos: entry.pos,
-        relatedTo: head,
-      });
+  choices.forEach((word, index) => {
+    const entry = related.find(item => item.word === word);
+    const pattern = !entry ? "context swap" : entry.relation === "s" ? "synonym swap" : "narrower swap";
+    add(stem + word, pattern, word, index, {
+      topic: topic?.topic, relatedTo: head, relation: entry?.relation || null, pos: entry?.pos || null,
     });
-  }
-
-  out.sort((a, b) => {
-    const byScore = score(a) - score(b);
-    // Alphabetical tie break, so two names of equal merit do not swap places
-    // between runs and the ordering can be tested.
-    return byScore !== 0 ? byScore : a.label < b.label ? -1 : 1;
   });
-  return out.slice(0, limit);
+
+  themeWordsFor(root, affixes).forEach((word, i) =>
+    add(root + word, "theme", word, i, { relatedTo: head }));
+  affixes.prefixes.forEach(({ word }, i) => {
+    if (["book", "visit"].includes(word) && !["lodging", "travel"].includes(topic?.topic)) return;
+    add(word + root, "prefix", word, i);
+  });
+  affixes.suffixes.forEach(({ word }, i) => add(root + word, "suffix", word, i));
+  return diverse(pool, options.limit ?? 40, root);
 }
 
 module.exports = {
-  suggest,
-  explain,
-  explainComposite,
-  breakdown,
-  isPronounceable,
-  loadAffixes,
-  assertVocabulary,
-  readTerm,
-  provenance,
-  usableForNaming,
-  score,
+  suggest, explain, explainComposite, breakdown, isPronounceable, loadAffixes,
+  assertVocabulary, readTerm, provenance, usableForNaming, score,
 };

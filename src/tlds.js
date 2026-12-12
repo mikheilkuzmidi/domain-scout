@@ -1,17 +1,6 @@
 "use strict";
 
-/**
- * Which TLDs to put the exact term against.
- *
- * Every entry below was checked against the IANA RDAP bootstrap registry, so
- * these are real zones rather than a wish list. Four of them (.io .me .sh .de)
- * answer through the verified endpoints in data/rdap-overrides.json. Two
- * popular ones, .co and .us, publish no RDAP service that anyone can reach for
- * free, so this tool reports them as unknown rather than guessing. They are
- * still on the list, because "nobody will tell us" is a useful answer and
- * hiding the row would quietly pretend the TLD does not exist.
- */
-
+// Curated extensions. Registry coverage is determined at lookup time.
 const words = require("./words.js");
 
 /** The default sweep: what a founder actually considers for a brand. */
@@ -59,7 +48,7 @@ function themeTldsFor(term) {
   const readings = words.segment(term) || [];
   for (let i = readings.length - 1; i >= 0; i -= 1) {
     const list = THEME_TLDS[readings[i]];
-    if (list) return list.slice();
+    if (Array.isArray(list)) return list.slice();
   }
   return [];
 }
