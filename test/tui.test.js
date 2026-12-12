@@ -76,8 +76,9 @@ test("a row shows its verdict once the answer lands", () => {
   });
   const lines = frame(v);
   assert.ok(lines[2].includes("TAKEN"), lines[2]);
-  assert.ok(lines[2].includes("registered 2018-07-07"), lines[2]);
-  assert.ok(lines[3].includes("rdap.verisign.com"), lines[3]);
+  assert.ok(lines[3].includes("registered 2018-07-07"), lines[3]);
+  assert.ok(lines[3].includes("Infomaniak Network SA"), "nothing is cut from the registration line");
+  assert.ok(lines[4].includes("rdap.verisign.com"), lines[4]);
 });
 
 test("no rendered line is wider than the terminal", () => {
@@ -107,7 +108,7 @@ test("a name never collides with its status column", () => {
   v.absorb({ domain: "earlystayhotels.com", status: "likely_available" });
   const row = frame(v).find((line) => line.includes("earlystayhotels.com"));
   assert.ok(row, "the row should be on screen");
-  assert.ok(/earlystayhotels\.com\s+LIKELY AVAILABLE/.test(row), "no gap before the verdict: " + row);
+  assert.ok(/earlystayhotels\.com [ .]*LIKELY AVAILABLE/.test(row), "no collision with the verdict: " + row);
 });
 
 test("the frame never exceeds the terminal height", () => {
@@ -125,16 +126,55 @@ test("the hints line always fits, and always mentions how to quit", () => {
   }
 });
 
-test("left and right move between the two panes", () => {
+test("left, right, tab and shift-tab move between all three panes", () => {
   const v = view();
   assert.strictEqual(v.pane, 0);
   v.handle("right");
   assert.strictEqual(v.pane, 1);
-  assert.ok(frame(v)[5].includes("[ Extensions"), "the tab should follow");
+  const lines = frame(v);
+  const tabs = lines.findIndex(line => line.includes("Alternatives") && line.includes("Extensions"));
+  const under = lines[tabs + 1].indexOf("\u2501");
+  assert.strictEqual(under, lines[tabs].indexOf("Extensions"), "the accent rule should follow the tab");
   v.handle("left");
   assert.strictEqual(v.pane, 0);
   v.handle("tab");
-  assert.strictEqual(v.pane, 1);
+  v.handle("tab");
+  assert.strictEqual(v.pane, 2, "tab reaches Favorites");
+  v.handle("tab");
+  assert.strictEqual(v.pane, 0, "and wraps around");
+  v.handle("backtab");
+  assert.strictEqual(v.pane, 2);
+});
+
+test("escape steps back before it quits", async () => {
+  const v = view();
+  await v.handle("f");
+  await v.handle("escape");
+  assert.strictEqual(v.filter, false, "first it clears the filter");
+  await v.handle("b");
+  await v.handle("escape");
+  assert.strictEqual(v.pane, 0, "then it leaves Favorites");
+  assert.strictEqual(v.finished, false);
+  await v.handle("escape");
+  assert.strictEqual(v.finished, true);
+});
+
+test("keys a terminal sends but the tool does not bind are ignored, never read as escape", () => {
+  for (const sequence of ["\u001b[1;2B", "\u001b[15~", "\u001bx", "\u001b[200~", "\u001b[1;5C"]) {
+    assert.deepStrictEqual(keys.decode(sequence + "j"), ["j"], JSON.stringify(sequence));
+  }
+  assert.deepStrictEqual(keys.decode("\u001b"), ["escape"]);
+  assert.deepStrictEqual(keys.decode("\u001b[Z"), ["backtab"]);
+  assert.deepStrictEqual(keys.decode("\u001b[1~\u001b[4~\u001bOH\u001bOF"), ["home", "end", "home", "end"]);
+});
+
+test("a row keeps its word breakdown in place when the answer arrives", () => {
+  const v = view();
+  const before = frame(v).find(line => line.includes("earlyrest.com"));
+  v.absorb({ domain: "earlyrest.com", status: "taken", registered: "2019-10-08T00:00:00Z" });
+  const after = frame(v).find(line => line.includes("earlyrest.com"));
+  assert.strictEqual(after.indexOf("early + rest"), before.indexOf("early + rest"));
+  assert.ok(after.includes("registered 2019-10-08"));
 });
 
 test("each pane keeps its own cursor", () => {

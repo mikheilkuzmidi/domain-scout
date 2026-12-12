@@ -20,24 +20,27 @@ const DEFAULT_REGISTRAR =
 
 const PANES = ["Alternatives", "Extensions", "Favorites"];
 const HELP = [
-  "Up / Down      Move, or up to the exact name",
-  "Left / Right   Alternatives or extensions",
-  "Tab            Switch panes",
-  "Home / End     First or last result",
-  "PgUp / PgDn    Move one page",
-  "F              Likely available only",
-  "Space          Add or remove a favorite",
-  "B              Favorites / back",
-  "R              Stop sweep and recheck one",
-  "Enter          Registrar search (likely only)",
-  "C              Copy the highlighted name",
-  "E              Export results or favorites",
-  "S              Scout this name",
-  "A              Wider extension list",
-  "/              New search",
-  "? / Esc        Close help",
-  "Q / Ctrl+C     Quit",
+  ["Up / Down", "Move, or up to the exact name"],
+  ["Left / Right", "Previous or next pane"],
+  ["Tab / Shift+Tab", "Cycle Alternatives, Extensions and Favorites"],
+  ["Home / End", "First or last result"],
+  ["PgUp / PgDn", "Move one page"],
+  ["F", "Likely available only, or show all"],
+  ["Space", "Add or remove a favorite"],
+  ["B", "Favorites, and back"],
+  ["R", "Stop the sweep and recheck one name"],
+  ["Enter", "Registrar search, likely available only"],
+  ["C", "Copy the highlighted name"],
+  ["E", "Export results or favorites"],
+  ["S", "Scout the highlighted name"],
+  ["A", "Wider extension list"],
+  ["/", "New search"],
+  ["Esc", "Clear the filter, leave Favorites, or quit"],
+  ["? / Esc", "Close this help"],
+  ["Q / Ctrl+C", "Quit"],
 ];
+const RULE = "\u2500";
+const ACTIVE_RULE = "\u2501";
 
 function pendingRow(domain, extra = {}) {
   return { domain, status: "pending", ...extra };
@@ -168,34 +171,76 @@ class View {
   header(columns) {
     const total = this.results.length;
     const checked = this.results.filter(row => row.status !== "pending").length;
-    const left = "  " + theme.paint("selected", "domain-scout") + theme.paint("muted", "  /  ") + this.asked.domain;
-    const right = checked + "/" + total + " checked  ";
-    return theme.pad(theme.truncate(left, Math.max(0, columns - right.length - 2)), columns - right.length) +
-      theme.paint("muted", right);
+    const left = "  " + theme.paint("heading", "domain-scout") + theme.paint("muted", "  ·  ") + this.asked.domain;
+    const right = (checked < total ? "checking " + checked + " of " + total : total + " checked") + "  ";
+    if (theme.width(left) + right.length + 2 > columns) return theme.truncate(left, columns);
+    return theme.pad(left, columns - right.length) + theme.paint("muted", right);
+  }
+
+  rule(columns) {
+    return theme.paint("rule", "  " + RULE.repeat(Math.max(0, columns - 4)));
+  }
+
+  status(row) {
+    if (row.status !== "pending") return theme.verdict(row.status);
+    const dots = ".".repeat(1 + (this.spin % 3));
+    return theme.paint("muted", ("checking" + dots).padEnd(16));
+  }
+
+  leaders(name, width) {
+    const gap = width - theme.width(name);
+    return gap > 1 ? " " + theme.paint("rule", ".".repeat(gap - 1)) + " " : " ".repeat(Math.max(1, gap + 1));
   }
 
   verdictLines(columns) {
     const row = this.asked;
-    const name = shorten(row.domain, Math.max(5, columns - 22));
-    const status = row.status === "pending" ? theme.paint("muted", "checking " + this.spinner()) :
-      theme.verdict(row.status);
-    const prefix = this.exact ? theme.paint("accent", "> ") : "  ";
+    const room = columns - 2;
+    const name = shorten(row.domain, Math.max(5, room - 22));
+    const prefix = this.exact ? theme.paint("accent", ">") : " ";
     const star = this.favorites.has(row.domain) ? theme.paint("warn", "*") : " ";
-    const detail = row.status === "taken" ? describeTaken(row) : row.reason || "";
-    const line = prefix + theme.paint(this.exact ? "selected" : "heading", name) + star + "  " + status;
-    const sub = report.evidence(row) || (row.status === "pending" ? "asking the registry" : row.reason);
-    return [line + "  " + detail, theme.paint("muted", "  " + (sub || ""))];
+    const styled = theme.paint(this.exact ? "selected" : "heading", name);
+    const line = " " + prefix + star + " " + styled + this.leaders(name, theme.width(name) + 3) + this.status(row);
+    const detail = row.status === "taken" ? describeTaken(row).replace(/, /g, " · ") :
+      row.status === "pending" ? "asking the registry" : row.reason || "";
+    const evidence = report.evidence(row);
+    return [line, theme.paint("muted", "    " + detail), theme.paint("muted", "    " + evidence)];
   }
 
   tabs(columns) {
     const titles = columns < 66 ? ["Names", "Zones", "Saved"] : PANES;
-    const parts = titles.map((name, i) => {
-      const label = name + " " + this.rows(i).length;
-      return i === this.pane ? theme.paint("selected", "[ " + label + " ]") : theme.paint("muted", label);
+    const labels = titles.map((name, i) => name + " " + this.rows(i).length);
+    let start = 0;
+    let line = "  ";
+    labels.forEach((label, i) => {
+      if (i) line += "   ";
+      if (i === this.pane) start = theme.width(line) - 2;
+      line += i === this.pane ? theme.paint("selected", label) : theme.paint("muted", label);
     });
-    const label = this.filter ? theme.paint("ok", "   F  Likely only") : "";
-    if (theme.width(parts.join("    ")) + theme.width(label) + 2 > columns) return "  " + parts[this.pane] + label;
-    return "  " + parts.join("    ") + label;
+    const filter = this.filter ? theme.paint("ok", "likely only") + theme.paint("muted", "  F shows all") : "";
+    if (filter && theme.width(line) + theme.width(filter) + 4 <= columns) {
+      line = theme.pad(line, columns - theme.width(filter) - 2) + filter;
+    } else if (filter) {
+      line = theme.truncate(line, columns - 14) + "  " + theme.paint("ok", "likely only");
+    }
+    const span = labels[this.pane].length;
+    const room = Math.max(0, columns - 4);
+    const under = Math.min(span, Math.max(0, room - start));
+    const rule = "  " + theme.paint("rule", RULE.repeat(Math.min(start, room))) +
+      theme.paint("tab", ACTIVE_RULE.repeat(under)) +
+      theme.paint("rule", RULE.repeat(Math.max(0, room - start - under)));
+    return [line, rule];
+  }
+
+  info(row, index) {
+    const pane = index === 2 ? (row.reads ? 0 : 1) : index;
+    if (pane === 0) {
+      const extra = row.status === "taken" && row.registered ? "registered " + row.registered.slice(0, 10) :
+        ["restricted", "unknown"].includes(row.status) ? row.reason || "" : "";
+      return [row.reads, extra].filter(Boolean).join("  ·  ");
+    }
+    if (row.status === "pending") return "";
+    if (row.status === "likely_available") return row.source ? new URL(row.source).hostname : row.reason || "";
+    return report.detail(row);
   }
 
   rowLine(row, selected, columns, nameWidth) {
@@ -203,36 +248,36 @@ class View {
     const star = this.favorites.has(row.domain) ? theme.paint("warn", "*") : " ";
     const label = shorten(row.domain, nameWidth);
     const name = selected ? theme.paint("selected", label) : label;
-    const status = row.status === "pending" ? theme.paint("muted", theme.pad(this.spinner(), 16)) :
-      theme.verdict(row.status);
-    let info = report.detail(row);
-    if (row.status === "pending") info = row.reads || "";
-    if (row.status === "likely_available") {
-      info = row.reads || (row.source ? new URL(row.source).hostname : row.reason || "");
-    }
-    const head = " " + marker + star + " " + theme.pad(name, nameWidth) + "  " + status;
-    return head + theme.paint("muted", "  " + info);
+    const head = " " + marker + star + " " + name + this.leaders(label, nameWidth) + this.status(row);
+    return head + theme.paint("muted", "  " + this.info(row, this.pane));
   }
 
   summary(columns) {
     const results = this.pane === 2 ? Array.from(this.favorites.values()) : this.results;
     const counts = report.summary(results);
-    const names = columns >= 62 ? ["likely available", "taken", "restricted", "unknown"] :
+    const names = columns >= 72 ? ["likely available", "taken", "restricted", "unknown"] :
       ["likely", "taken", "restr.", "unk."];
-    return "  " + Object.entries(counts).map(([key, count], i) =>
+    const scope = this.pane === 2 ? "favorites " + results.length : "all " + results.length;
+    return "  " + theme.paint("muted", scope + "   ") + Object.entries(counts).map(([key, count], i) =>
       theme.paint(["ok", "warn", "policy", "muted"][i], count + " " + names[i])
-    ).join(columns >= 62 ? "    " : "  ");
+    ).join(columns >= 72 ? "   " : "  ");
   }
 
   hints(columns) {
-    const candidates = [
-      "Arrows move   Tab pane   F likely   Space star   B favorites   / search   ? help   Q quit",
-      "Tab pane   F likely   Space star   B saved   / search   ? help   Q quit",
-      "Tab pane   F filter   / search   ? help   Q quit",
-      "/ search   ? help   Q quit",
-      "? help  Q quit", "Q quit", "Q",
-    ];
-    return theme.paint("muted", candidates.find(line => line.length <= columns) || "");
+    const row = this.selected();
+    const pairs = [
+      ["Enter", "registrar", row && row.status === "likely_available" ? 1 : 9],
+      ["C", "copy", 2], ["Space", "star", 2], ["Tab", "pane", 3],
+      ["F", this.filter ? "show all" : "likely only", 3], ["/", "search", 3],
+      ["R", "recheck", 5], ["E", "export", 5], ["S", "scout", 6], ["A", "wider", 7],
+      ["?", "help", 0], ["Q", "quit", 0],
+    ].map((pair, order) => [...pair, order]).filter(pair => pair[2] < 9);
+    const line = list => list.map(([key, label]) => key + " " + theme.paint("muted", label)).join("   ");
+    while (pairs.length && theme.width(line(pairs)) > columns) {
+      const drop = pairs.reduce((worst, pair) => (pair[2] > worst[2] || (pair[2] === worst[2] && pair[3] > worst[3]) ? pair : worst));
+      pairs.splice(pairs.indexOf(drop), 1);
+    }
+    return line(pairs);
   }
 
   clampScroll(visible) {
@@ -244,42 +289,58 @@ class View {
     this.scroll[i] = Math.max(0, Math.min(first, list.length - visible));
   }
 
+  helpLines(columns, rows) {
+    const visible = Math.max(1, rows - 5);
+    this.helpOffset = Math.max(0, Math.min(this.helpOffset, HELP.length - visible));
+    const keyWidth = Math.max(...HELP.map(([key]) => key.length)) + 3;
+    return [
+      "  " + theme.paint("heading", "domain-scout") + theme.paint("muted", "  ·  keyboard"),
+      this.rule(columns),
+      ...HELP.slice(this.helpOffset, this.helpOffset + visible).map(([key, text]) =>
+        "  " + key.padEnd(keyWidth) + theme.paint("muted", text)),
+      ...Array(Math.max(0, visible - HELP.length)).fill(""),
+      this.rule(columns),
+      "  Up/Down " + theme.paint("muted", "scroll") + "   ? " + theme.paint("muted", "back") +
+        "   Esc " + theme.paint("muted", "back") + "   Q " + theme.paint("muted", "quit"),
+    ];
+  }
+
   render() {
     const { columns, rows } = this.size();
-    const rule = theme.paint("rule", "  " + "-".repeat(Math.max(0, columns - 4)));
     let lines = [];
     if (this.help) {
-      const visible = Math.max(1, rows - 3);
-      this.helpOffset = Math.max(0, Math.min(this.helpOffset, HELP.length - visible));
-      lines = [theme.paint("selected", "  Keyboard shortcuts"), rule,
-        ...HELP.slice(this.helpOffset, this.helpOffset + visible).map(line => "  " + line),
-        "  Up/Down scroll   ? back   Q quit"];
+      lines = this.helpLines(columns, rows);
     } else if (columns < 30 || rows < 10) {
       lines = [this.hints(columns), "Resize for results"];
     } else {
-      lines = [this.header(columns), "", ...this.verdictLines(columns), "", this.tabs(columns), rule];
-      if (rows < 14) lines = [lines[0], lines[2], lines[5]];
-      const tall = rows >= 16;
-      const visible = rows - lines.length - (tall ? 5 : 3);
+      const asked = this.verdictLines(columns);
+      const top = [this.header(columns), this.rule(columns), asked[0]];
+      if (rows >= 14) top.push(asked[1]);
+      if (rows >= 20) top.push(asked[2]);
+      if (rows >= 16) top.push("");
+      top.push(...this.tabs(columns));
+      const bottom = rows >= 16 ? 4 : 3;
+      const visible = Math.max(1, rows - top.length - bottom);
       this.page = visible;
       this.clampScroll(visible);
       const list = this.rows();
       const start = this.scroll[this.pane];
       const slice = list.slice(start, start + visible);
-      const width = Math.min(columns - 22, Math.max(14, ...list.map(row => row.domain.length)));
+      const width = Math.min(columns - 26, Math.max(14, ...list.map(row => theme.width(row.domain) + 2)));
+      lines = top;
       if (!slice.length) {
         const empty = this.filter ? "No likely results yet. F shows all." :
-          this.pane === 2 ? "No favorites yet. Press B to return, then Space to save a name." :
+          this.pane === 2 ? "No favorites yet. Space on any name saves it here." :
           "No results here. Tab changes pane.";
-        lines.push(theme.paint("muted", "  " + empty));
+        lines.push(theme.paint("muted", "    " + empty));
       }
       slice.forEach((row, i) => lines.push(this.rowLine(row,
         !this.exact && start + i === this.cursor[this.pane], columns, width)));
-      while (lines.length < rows - (tall ? 5 : 3)) lines.push("");
-      if (tall) lines.push(rule);
+      while (lines.length < rows - bottom) lines.push("");
+      if (rows >= 16) lines.push(this.rule(columns));
       let counts = this.summary(columns);
       if (list.length > visible) {
-        const range = (start + 1) + " to " + (start + slice.length) + " of " + list.length;
+        const range = (start + 1) + " to " + (start + slice.length) + " of " + list.length + "  ";
         if (columns - theme.width(counts) > range.length + 2) {
           counts = theme.pad(counts, columns - range.length) + theme.paint("muted", range);
         }
@@ -289,16 +350,13 @@ class View {
       const source = current && (report.evidence(current) || current.reason);
       const info = current && [current.why, source].filter(Boolean).join("   ");
       lines.push("  " + (this.message || theme.paint("muted", info || "")));
-      if (tall) {
-        const actions = "  Enter registrar   C copy   R recheck   E export   S scout   A wider";
-        lines.push(columns >= actions.length ? actions : "  R recheck   E export   C copy");
-      }
       lines.push("  " + this.hints(columns - 2));
     }
     if (this.prompt !== undefined) {
-      const tail = this.prompt.slice(-Math.max(1, columns - 12));
+      const tail = this.prompt.slice(-Math.max(1, columns - 14));
       lines = lines.slice(0, Math.max(0, rows - 2));
-      lines.push(this.message || "Enter to search   Esc to cancel", theme.paint("selected", "Search / " + tail + "_"));
+      lines.push("  " + (this.message || "Enter " + theme.paint("muted", "search") + "   Esc " +
+        theme.paint("muted", "cancel")), "  " + theme.paint("muted", "search  ") + theme.paint("selected", tail + "_"));
     }
     const body = lines.slice(0, rows).map(line =>
       theme.SCREEN.clearLine + theme.truncate(line, columns)).join("\r\n");
@@ -320,6 +378,7 @@ class View {
   }
 
   switchTo(index) {
+    if (index === 2 && this.pane !== 2) this.previousPane = this.pane;
     this.pane = index;
     this.exact = false;
     this.clampScroll(this.page || 1);
@@ -358,6 +417,12 @@ class View {
       if (key === "down") this.helpOffset++;
       return;
     }
+    if (key === "escape") {
+      // Step back one level before leaving: the filter, then Favorites.
+      if (this.filter) return this.handle("f");
+      if (this.pane === 2) return this.switchTo(this.previousPane);
+      return this.finish();
+    }
     const row = this.selected();
     switch (key) {
       case "up": return this.move(-1);
@@ -366,14 +431,14 @@ class View {
       case "pagedown": return this.move(this.page || 1);
       case "home": this.exact = false; this.cursor[this.pane] = 0; return;
       case "end": this.exact = false; this.cursor[this.pane] = Math.max(0, this.rows().length - 1); return;
-      case "left": return this.switchTo(0);
-      case "right": return this.switchTo(1);
-      case "tab": return this.switchTo(this.pane === 0 ? 1 : 0);
+      case "left": return this.switchTo(Math.max(0, this.pane - 1));
+      case "right": return this.switchTo(Math.min(2, this.pane + 1));
+      case "tab": return this.switchTo((this.pane + 1) % 3);
+      case "backtab": return this.switchTo((this.pane + 2) % 3);
       case "enter": return this.register();
       case "c": return this.copy();
       case "s": return this.rescout();
       case "a": return this.finish({ action: "all", term: this.term, wantedTld: this.wantedTld });
-      case "escape": return this.finish();
       case "?": this.help = true; this.helpOffset = 0; return;
       case "f": {
         const selected = PANES.map((_, i) => this.rows(i)[this.cursor[i]]);

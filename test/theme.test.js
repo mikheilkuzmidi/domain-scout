@@ -91,3 +91,10 @@ test("truncate counts visible characters and keeps sequences whole", () => {
     assert.ok(/^\u001b\[[0-9;]*m$/.test(fragment), "sliced a sequence: " + JSON.stringify(cut));
   }
 });
+
+test("width counts terminal cells, so wide characters stay aligned", () => {
+  const theme = require("../src/theme.js");
+  assert.strictEqual(theme.width("日本a"), 5);
+  assert.strictEqual(theme.width(theme.truncate("日本語abc", 5)), 4);
+  assert.strictEqual(theme.width("e\u0301"), 1);
+});

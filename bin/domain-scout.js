@@ -88,7 +88,8 @@ const HELP = `domain-scout <term, domain or HTTP(S) URL> [options]
   --registrar URL  HTTPS search template with {domain}
   --help, -h       show this help
 
-  Arrows move or switch panes. Tab switches panes. Enter searches a
+  Arrows move or switch panes. Tab and Shift+Tab cycle panes. Esc steps
+  back from the filter or favorites, then quits. Enter searches a
   registrar for a likely available name. C copies. S scouts. A widens.
   F filters likely results. Space stars a name. B shows favorites.
   R rechecks. E exports. / starts a search. ? shows help. Q quits.

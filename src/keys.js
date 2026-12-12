@@ -10,71 +10,67 @@
  * row per chunk no matter how long the key was held.
  */
 
-// Only the sequences this tool binds. A terminal emits plenty more, and an
-// unrecognised one is reported as null so the caller can ignore it rather than
-// act on a guess.
+// Only the sequences this tool binds. A terminal emits plenty more: those are
+// read in full and dropped, so Shift+Arrow, a function key or Alt with a letter
+// can never be mistaken for Escape and close the program.
+const CSI = new Map([
+  ["A", "up"], ["B", "down"], ["C", "right"], ["D", "left"],
+  ["H", "home"], ["F", "end"], ["1~", "home"], ["7~", "home"], ["4~", "end"], ["8~", "end"],
+  ["5~", "pageup"], ["6~", "pagedown"], ["Z", "backtab"],
+]);
+const SINGLE = new Map([
+  ["\r", "enter"], ["\n", "enter"], ["\u0003", "ctrl-c"], ["\u0004", "ctrl-d"],
+  ["\t", "tab"], ["\u007f", "backspace"], ["\b", "backspace"], [" ", "space"],
+]);
+// Kept for callers that list the bound sequences.
 const SEQUENCES = new Map([
-  ["\u001b[A", "up"],
-  ["\u001b[B", "down"],
-  ["\u001b[C", "right"],
-  ["\u001b[D", "left"],
-  ["\u001b[H", "home"],
-  ["\u001b[F", "end"],
-  ["\u001b[5~", "pageup"],
-  ["\u001b[6~", "pagedown"],
-  ["\u001bOA", "up"],
-  ["\u001bOB", "down"],
-  ["\u001bOC", "right"],
-  ["\u001bOD", "left"],
-  ["\r", "enter"],
-  ["\n", "enter"],
-  ["\u0003", "ctrl-c"],
-  ["\u0004", "ctrl-d"],
-  ["\u001b", "escape"],
-  ["\t", "tab"],
-  ["\u007f", "backspace"],
-  [" ", "space"],
-  ["\b", "backspace"],
+  ...[...CSI].map(([body, name]) => ["\u001b[" + body, name]),
+  ["\u001bOA", "up"], ["\u001bOB", "down"], ["\u001bOC", "right"], ["\u001bOD", "left"],
+  ["\u001bOH", "home"], ["\u001bOF", "end"],
+  ...SINGLE, ["\u001b", "escape"],
 ]);
 
 /**
- * The longest sequence is four bytes, so a match is attempted longest first.
- * Trying shortest first would read "\u001b[A" as a bare escape followed by two
- * letters, which is a quit followed by two unknown keys.
+ * Decode one chunk into key names. An escape sequence is consumed up to its
+ * final byte whether or not it is bound. A lone ESC at the end of a chunk is the
+ * Escape key, because a terminal writes a whole sequence at once.
  */
-const LENGTHS = [4, 3, 2, 1];
-
 function decode(chunk) {
   const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
   const keys = [];
   let index = 0;
   while (index < text.length) {
-    let matched = null;
-    for (const length of LENGTHS) {
-      const slice = text.slice(index, index + length);
-      if (slice.length !== length) continue;
-      const name = SEQUENCES.get(slice);
-      if (name) {
-        matched = { name, length };
-        break;
+    const character = text[index];
+    if (character === "\u001b") {
+      const next = text[index + 1];
+      if (next === undefined) {
+        keys.push("escape");
+        index += 1;
+      } else if (next === "[" || next === "O") {
+        let end = index + 2;
+        while (end < text.length && !/[@-~]/.test(text[end])) end += 1;
+        const body = text.slice(index + 2, end + 1);
+        const name = CSI.get(body);
+        if (name) keys.push(name);
+        index = end + 1;
+      } else if (next === "\u001b") {
+        keys.push("escape");
+        index += 1;
+      } else {
+        index += 2; // Alt with a key: not bound.
       }
-    }
-    if (matched) {
-      keys.push(matched.name);
-      index += matched.length;
       continue;
     }
-    const character = text[index];
-    // A printable character is reported as itself, lowercased, so a caller can
-    // bind "c" without caring about caps lock.
-    if (character >= " " && character !== "\u007f") {
+    if (SINGLE.has(character)) {
+      keys.push(SINGLE.get(character));
+    } else if (character >= " ") {
+      // A printable character is reported as itself, lowercased, so a caller
+      // can bind "c" without caring about caps lock.
       keys.push(character.toLowerCase());
-    } else {
-      keys.push(null);
     }
     index += 1;
   }
-  return keys.filter((key) => key !== null);
+  return keys;
 }
 
 module.exports = { decode, SEQUENCES };
