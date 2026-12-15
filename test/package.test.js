@@ -20,9 +20,14 @@ test("only an exact matching stable version can release", () => {
 test("the single dependency-free bin has a portable Node shebang", () => {
   assert.deepEqual(pkg.bin, { "domain-scout": "bin/domain-scout.js" });
   assert.deepEqual(pkg.dependencies, {});
-  const file = path.join(__dirname, "..", pkg.bin[pkg.name]);
+  const file = path.join(__dirname, "..", pkg.bin["domain-scout"]);
   assert.ok(fs.readFileSync(file, "utf8").startsWith("#!/usr/bin/env node\n"));
   if (process.platform !== "win32") assert.ok(fs.statSync(file).mode & 0o111);
+});
+
+test("publication targets the public npm registry explicitly", () => {
+  assert.deepEqual(pkg.publishConfig, { registry: "https://registry.npmjs.org/", access: "public" });
+  assert.equal(pkg.repository.url, "git+https://github.com/mikheilkuzmidi/domain-scout.git");
 });
 
 test("data redistribution notices and the PSL revision travel with the CLI", () => {

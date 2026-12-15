@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { asciiName } = require("./domain.js");
 const { STATUS, classify } = require("./verdict.js");
@@ -10,7 +11,19 @@ const { services: overrides } = require("../data/rdap-overrides.json");
 const BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json";
 const ROUTER_BASE = "https://rdap.org/";
 const BOOTSTRAP_TTL_MS = 24 * 60 * 60 * 1000;
-const CACHE_FILE = path.join(__dirname, "../.cache/rdap-bootstrap.json");
+// An npm global installation may be read-only and shared by several users.
+function defaultCacheFile() {
+  const configured = process.env.DOMAIN_SCOUT_CACHE_DIR;
+  if (configured && path.isAbsolute(configured)) {
+    return path.join(configured, "rdap-bootstrap.json");
+  }
+  const home = os.homedir();
+  const root = process.platform === "darwin" ? path.join(home, "Library", "Caches")
+    : process.platform === "win32"
+      ? (path.isAbsolute(process.env.LOCALAPPDATA || "") ? process.env.LOCALAPPDATA : path.join(home, "AppData", "Local"))
+      : (path.isAbsolute(process.env.XDG_CACHE_HOME || "") ? process.env.XDG_CACHE_HOME : path.join(home, ".cache"));
+  return path.join(root, "domain-scout", "rdap-bootstrap.json");
+}
 
 // Clear the timer and remove our listener on every path, including failures
 // while reading the body. Also works on Node 18 without AbortSignal.any.
@@ -91,7 +104,7 @@ function readCache(file) {
 
 async function loadRegistry(options = {}) {
   options.signal?.throwIfAborted();
-  const file = options.cacheFile ?? CACHE_FILE;
+  const file = options.cacheFile ?? defaultCacheFile();
   let doc = file && readCache(file);
   let source = doc ? "cache" : "unavailable";
   if (options.refresh || !doc) {

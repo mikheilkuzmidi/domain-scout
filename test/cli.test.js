@@ -66,12 +66,25 @@ function cli(t, ...args) {
   for (const folder of ["bin", "src", "data"]) {
     fs.cpSync(path.join(__dirname, "..", folder), path.join(cwd, folder), { recursive: true });
   }
+  fs.copyFileSync(path.join(__dirname, "../package.json"), path.join(cwd, "package.json"));
+  const cacheDir = path.join(cwd, "user-cache");
   const child = spawnSync(process.execPath,
     ["--require", path.join(__dirname, "../scripts/fixtures/offline.cjs"), "bin/domain-scout.js", ...args],
-    { cwd, encoding: "utf8", timeout: 10000, env: { ...process.env, FORCE_COLOR: undefined, NO_COLOR: "1" } });
+    { cwd, encoding: "utf8", timeout: 10000, env: { ...process.env, FORCE_COLOR: undefined, NO_COLOR: "1", DOMAIN_SCOUT_CACHE_DIR: cacheDir } });
   assert.ifError(child.error);
-  return child;
+  return { ...child, cwd, cacheDir };
 }
+
+test("installed version flags work without looking up a domain", t => {
+  const { version } = require("../package.json");
+  for (const flag of ["--version", "-v"]) {
+    const child = cli(t, flag);
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), version);
+    assert.equal(child.stderr, "");
+    assert.equal(fs.existsSync(child.cacheDir), false);
+  }
+});
 
 const input = ["https://www.earlystay.co.uk/path", "--tlds", "net,org", "--suggest", "1", "--audit"];
 
@@ -79,6 +92,8 @@ test("CLI JSON and audit form exactly one document with four statuses and no std
   const child = cli(t, ...input, "--json");
   assert.equal(child.status, 0, child.stderr);
   assert.equal(child.stderr, "");
+  assert.ok(fs.existsSync(path.join(child.cacheDir, "rdap-bootstrap.json")));
+  assert.equal(fs.existsSync(path.join(child.cwd, ".cache")), false);
   const result = JSON.parse(child.stdout);
   assert.equal(result.asked.domain, "earlystay.co.uk");
   assert.equal(result.asked.tld, "uk");
