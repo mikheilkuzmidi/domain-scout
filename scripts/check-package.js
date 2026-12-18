@@ -22,7 +22,7 @@ function npm(args, cwd) {
 
 try {
   const [pack] = Object.values(JSON.parse(npm(["pack", "--json", "--pack-destination", scratch], root)));
-  assert.equal(pack.filename, "domain-scout-" + pkg.version + ".tgz");
+  assert.equal(pack.filename, pkg.name.replace(/^@/, "").replace(/\//g, "-") + "-" + pkg.version + ".tgz");
   const files = new Map(pack.files.map(file => [file.path, file.mode]));
   for (const name of ["LICENSE", "README.md", "package.json", "data/LICENSE-wordnet.txt",
     "data/NOTICE.md", "data/icann.dat", "data/primary.json", "data/related.json",
@@ -32,10 +32,12 @@ try {
   for (const name of files.keys()) {
     assert.match(name, /^(?:bin\/[\w-]+\.js|src\/[\w-]+\.js|data\/[\w-]+\.(?:json|txt|md|dat)|LICENSE|README\.md|package\.json)$/);
   }
-  if (process.platform !== "win32") assert.ok(files.get(pkg.bin[pkg.name]) & 0o111);
+  if (process.platform !== "win32") assert.ok(files.get(pkg.bin["domain-scout"]) & 0o111);
   const archive = path.join(scratch, pack.filename);
-  const help = npm(["exec", "--offline", "--yes", "--package=" + archive, "--", pkg.name, "--help"], scratch);
+  const exec = ["exec", "--offline", "--yes", "--package=" + archive, "--", "domain-scout"];
+  const help = npm([...exec, "--help"], scratch);
   assert.match(help, /F filters likely results/);
+  assert.equal(npm([...exec, "--version"], scratch).trim(), pkg.version);
   if (process.argv[2]) {
     fs.mkdirSync(process.argv[2], { recursive: true });
     fs.copyFileSync(archive, path.join(process.argv[2], pack.filename));

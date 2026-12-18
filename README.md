@@ -3,11 +3,15 @@
 You want `earlystay.com`, but someone already owns it. Explore related .com
 names, compare extensions and keep a shortlist in your terminal.
 
+Once the npm registry release has been published:
+
 ```sh
-npx --yes --allow-git=root github:mikheilkuzmidi/domain-scout#main earlystay.com
+npx domain-scout@3.0.1 earlystay.com
 ```
 
-![Checking earlystay.com, comparing extensions and copying a favorite](docs/domain-scout.gif)
+Until then, use the GitHub installation below.
+
+![Checking earlystay.com, comparing extensions and copying a favorite](https://raw.githubusercontent.com/mikheilkuzmidi/domain-scout/main/docs/domain-scout.gif)
 
 This is a screen recording of the CLI in Alacritty. For a repeatable take,
 the HTTP client received saved public registry responses from December 12,
@@ -16,10 +20,31 @@ before making a decision.
 
 ## Run it
 
-Use Node.js 18 or newer, npm and Git. The command above runs the public GitHub
-branch. The [Git option](https://docs.npmjs.com/cli/v12/using-npm/config/#allow-git)
+Use Node.js 18 or newer and npm. For the npm release, first confirm that
+`npm view domain-scout@3.0.1 repository.url` reports this repository.
+Once the release is available, run without installing:
+
+```sh
+npx domain-scout@3.0.1 earlystay.com
+```
+
+Or install it globally:
+
+```sh
+npm install -g domain-scout@3.0.1
+domain-scout --version
+domain-scout earlystay.com
+```
+
+Before the first npm publication, use the public GitHub branch:
+
+```sh
+npx --yes --allow-git=root github:mikheilkuzmidi/domain-scout#main earlystay.com
+```
+
+The [Git option](https://docs.npmjs.com/cli/v12/using-npm/config/#allow-git)
 opts into this install for npm 12. On older npm versions, omit `--allow-git=root`.
-There is no npm package to install globally. You can also run from a checkout.
+You can also run from a Git checkout:
 
 ```sh
 git clone https://github.com/mikheilkuzmidi/domain-scout.git
@@ -56,7 +81,7 @@ The two lists show related .com names and the same term under other extensions.
 | Q, Ctrl+C, Ctrl+D | Quit the results view. Ctrl+C and Ctrl+D also work during input. |
 | Escape | Dismiss help or input, clear the filter, leave favorites, or quit from the results view. |
 
-![The same term under six other extensions](docs/tld-sweep.png)
+![The same term under six other extensions](https://raw.githubusercontent.com/mikheilkuzmidi/domain-scout/main/docs/tld-sweep.png)
 
 Changing searches cancels outstanding requests, waits and retries. Interrupted
 rows left on screen say `UNKNOWN`. Exports use `domain-scout-YYYY-MM-DD.md`
@@ -96,6 +121,7 @@ suffixes and URLs containing credentials are rejected.
 | `--concurrency N` | Use 1 to 8 workers. Default 6. Each RDAP host gets one request at a time. |
 | `--refresh` | Request a fresh IANA bootstrap. |
 | `--registrar URL` | Set an HTTPS search template with one `{domain}` in its path or query. |
+| `--version`, `-v` | Print the installed package version. |
 | `--help`, `-h` | Print usage. |
 
 ## Reading a result
@@ -116,7 +142,9 @@ suffix, such as `co.uk`, while each row's `tld` is the final label, such as `uk`
 
 The client uses the [IANA bootstrap](https://data.iana.org/rdap/dns.json)
 and the [longest matching service](https://www.rfc-editor.org/rfc/rfc9224.html#section-4).
-A local cache under `.cache/` lasts 24 hours. Four bundled endpoints can
+A per-user cache lasts 24 hours (Library/Caches on macOS, LocalAppData on
+Windows, XDG_CACHE_HOME or ~/.cache on Linux). Set DOMAIN_SCOUT_CACHE_DIR
+to an absolute directory to override it. Four bundled endpoints can
 fill gaps in the index. The client tries at most two equivalent HTTPS endpoints,
 spaces requests to a host by at least 250 ms and retries a transient failure
 once. Long rate-limit waits return unknown. Redirects are not followed.
@@ -148,13 +176,14 @@ npm test
 npm run check:package
 ```
 
-The 100 offline tests cover RDAP evidence, cancellation, ranking, terminal
+The offline tests cover RDAP evidence, cancellation, ranking, terminal
 controls, input parsing, reports and version gates. The package check builds
 a tarball and runs its CLI with an isolated offline npm cache. CI runs both
 checks on Linux, macOS and Windows with Node 18, 20, 22, 24 and 26.
 Only a newly pushed stable tag matching `v` plus the package version can
 create a GitHub Release after the matrix passes. The release attaches the
-tested tarball. No workflow publishes to npm.
+tested tarball. First npm publication is a maintainer action; see the
+[release checklist](https://github.com/mikheilkuzmidi/domain-scout/blob/main/docs/PUBLISHING.md).
 
 The committed data includes 12,020 vocabulary entries, 82,055 broad
 dictionary entries and 89,467 relations for 9,224 headwords. Maintainers
@@ -164,5 +193,5 @@ WordNet and OANC inputs into `.wordnet/` using `curl` and extracts WordNet
 with `tar`. Use `node scripts/update-suffixes.js` to refresh the ICANN rules.
 Neither step runs at install time.
 
-The code is [ISC licensed](LICENSE). See [data sources and terms](data/NOTICE.md)
+The code is [ISC licensed](LICENSE). See [data sources and terms](https://github.com/mikheilkuzmidi/domain-scout/blob/main/data/NOTICE.md)
 for the separate WordNet, Lingevo, OANC and Public Suffix List notices.

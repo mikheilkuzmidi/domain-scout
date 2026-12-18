@@ -1,6 +1,6 @@
 {
   "name": "domain-scout",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Check domain names over RDAP and explore real-word .com alternatives in the terminal",
   "bin": {
     "domain-scout": "bin/domain-scout.js"
@@ -16,7 +16,10 @@
     "rdap",
     "domain",
     "availability",
-    "naming"
+    "naming",
+    "cli",
+    "domain-search",
+    "domain-name-generator"
   ],
   "license": "ISC",
   "type": "commonjs",
@@ -33,5 +36,13 @@
     "bin",
     "src",
     "data"
-  ]
+  ],
+  "homepage": "https://github.com/mikheilkuzmidi/domain-scout#readme",
+  "bugs": {
+    "url": "https://github.com/mikheilkuzmidi/domain-scout/issues"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  }
 }

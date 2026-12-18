@@ -14,7 +14,7 @@ function parseArgs(argv) {
     registrar: tui.DEFAULT_REGISTRAR,
   };
   const seen = new Set();
-  const aliases = { "-q": "--quiet", "-h": "--help", "--md": "--markdown", "--plain": "--no-tui" };
+  const aliases = { "-q": "--quiet", "-h": "--help", "-v": "--version", "--md": "--markdown", "--plain": "--no-tui" };
   for (let i = 0; i < argv.length; i++) {
     const arg = Object.hasOwn(aliases, argv[i]) ? aliases[argv[i]] : argv[i];
     const next = () => {
@@ -59,6 +59,7 @@ function parseArgs(argv) {
         break;
       }
       case "--help": opts.help = true; break;
+      case "--version": opts.version = true; break;
       default:
         if (arg.startsWith("-")) throw new Error("Unknown option " + arg);
         if (opts.input !== null) throw new Error("Use one term, domain or URL");
@@ -86,6 +87,7 @@ const HELP = `domain-scout <term, domain or HTTP(S) URL> [options]
   --quiet, -q      hide progress
   --no-tui, --plain print the report
   --registrar URL  HTTPS search template with {domain}
+  --version, -v    print the installed version
   --help, -h       show this help
 
   Arrows move or switch panes. Tab and Shift+Tab cycle panes. Esc steps
@@ -139,6 +141,10 @@ async function printReport(search, opts) {
 
 async function main(argv) {
   const opts = parseArgs(argv);
+  if (opts.version) {
+    console.log(require("../package.json").version);
+    return;
+  }
   if (opts.help) {
     console.log(HELP);
     return;
